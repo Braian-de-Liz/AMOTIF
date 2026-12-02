@@ -20,7 +20,7 @@ interface AudioEditorProps {
     audioUrl?: string
     /** Só um palpite inicial (a duração real vem do áudio decodificado). */
     audioDuration?: number
-    onEdited: (blob: Blob) => void
+    onEdited: (blob: Blob, finalDurationSeconds: number) => void
     onBack?: () => void
 }
 
@@ -653,7 +653,7 @@ function AudioEditor({ audioBlob, audioUrl, onEdited, onBack }: AudioEditorProps
     }, []);
 
     // ---------- renderização (a mesma para a prévia e para confirmar) ----------
-    const renderEdit = useCallback(async (): Promise<Blob> => {
+    const renderEdit = useCallback(async (): Promise<{ blob: Blob; duration: number }> => {
         const source = sourceRef.current;
         if (!source) throw new Error('O áudio ainda está carregando.');
 
@@ -719,13 +719,14 @@ function AudioEditor({ audioBlob, audioUrl, onEdited, onBack }: AudioEditorProps
             fadeOut,
         );
         normalizeIfClipping(rendered);
-        return encodeWav(rendered);
+        return { blob: encodeWav(rendered), duration: rendered.duration };
     }, [mode, selStart, selEnd, recordedBlob, volumeGain, bassGain, trebleGain, noiseReduction, fadeIn, fadeOut]);
 
     const handleExport = useCallback(async () => {
         setIsProcessing(true);
         try {
-            onEdited(await renderEdit());
+            const { blob, duration: finalDuration } = await renderEdit();
+            onEdited(blob, finalDuration);
         } catch (err) {
             console.error('Erro ao processar áudio:', err);
             feedback.error(err instanceof Error ? err.message : 'Não foi possível processar o áudio.');
@@ -745,7 +746,7 @@ function AudioEditor({ audioBlob, audioUrl, onEdited, onBack }: AudioEditorProps
         wavesurferRef.current?.pause();
         setPreviewState('rendering');
         try {
-            const blob = await renderEdit();
+            const { blob } = await renderEdit();
             if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
             const url = URL.createObjectURL(blob);
             previewUrlRef.current = url;

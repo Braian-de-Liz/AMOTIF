@@ -14,7 +14,19 @@ import { GuideEditorModal } from "../components/GuideEditorModal";
 import { URL_API_TESTE } from "../utility/url_apis";
 import { TransportBar } from "../components/TransportBar";
 import { usePlayback } from "../hooks/usePlayback";
-import { Mic, Music, Users, MessageSquare, Lightbulb, Pencil, Trash2, Download } from "lucide-react";
+import {
+    Mic,
+    Music,
+    Users,
+    MessageSquare,
+    Lightbulb,
+    Pencil,
+    Trash2,
+    Download,
+    Headphones,
+    AlignLeft,
+    Maximize2,
+} from "lucide-react";
 import { ActionMenu } from "../components/ActionMenu";
 import { WaveArt } from "../components/WaveArt";
 import { computeStretchRatio, MIN_RATIO } from "../utility/tempo";
@@ -25,6 +37,7 @@ import '../styles/Studio.css';
 import '../styles/StudioPolish.css';
 import { SEOHead } from '../components/SEOHead';
 import { pode, rotuloPapel, rotuloStatus } from "../utility/papeis";
+import { rotuloGenero } from "../utility/generos";
 import { useFeedback } from "../contexts/FeedbackContext";
 
 // Mesmo intervalo do controle de velocidade da camada.
@@ -38,6 +51,8 @@ function Studio() {
     const [erro, setErro] = useState<string | null>(null);
     const [saving, setSaving] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState('tracks');
+    const [listenMode, setListenMode] = useState<'all' | 'approved'>('all');
+    const [proportionalView, setProportionalView] = useState(true);
     const [exporting, setExporting] = useState(false);
     const [choiceModalOpen, setChoiceModalOpen] = useState(false);
     const [createLayerOpen, setCreateLayerOpen] = useState(false);
@@ -92,7 +107,7 @@ function Studio() {
         if (!projeto) return;
         const aprovadas = (projeto.camadas || []).filter(c => c.esta_aprovada);
         if (aprovadas.length === 0) {
-            feedback.info("Aprove ao menos uma camada para exportar o mix.");
+            feedback.info("Aprove ao menos uma camada antes de exportar o mix final.");
             return;
         }
 
@@ -103,6 +118,7 @@ function Studio() {
                 ...aprovadas.map(c => ({ url: c.audio_url, delayMs: c.delay_offset, volume: c.volume_padrao, rate: clampSpeed(computeStretchRatio(projeto.bpm, c.bpm_original)), label: c.nome_trilha })),
             ], formato);
             downloadBlob(mix, `${projeto.titulo.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'mix'}.${formato}`);
+            feedback.success(`Mix ${formato.toUpperCase()} gerado com sucesso!`);
         } catch (err) {
             console.error(err);
             const motivo = err instanceof Error ? err.message : '';
@@ -113,7 +129,6 @@ function Studio() {
     }, [projeto, feedback]);
 
     const handleSaveLayer = useCallback(async (layerId: string, changes: { volume_padrao: number; delay_offset: number; bpm_original?: number | null }): Promise<boolean> => {
-        // A API exige nome, instrumento e áudio em todo PUT (a URL assinada volta como canônica).
         const camada = projeto?.camadas?.find(c => c.id === layerId);
         if (!camada) {
             feedback.error('Camada não encontrada.');
@@ -177,7 +192,7 @@ function Studio() {
                         c.id === layerId ? { ...c, esta_aprovada: aprovada } : c
                     )
                 } : prev);
-                feedback.success(aprovada ? 'Camada aprovada.' : 'Camada rejeitada.');
+                feedback.success(aprovada ? 'Camada aprovada para o mix!' : 'Camada movida de volta para pendente.');
             } else {
                 feedback.error(data.mensagem || 'Erro ao atualizar status da camada');
             }
@@ -187,7 +202,6 @@ function Studio() {
         }
     }, [feedback]);
 
-    // O papel vem da API (meu_papel); a comparação com o autor cobre respostas antigas sem o campo.
     const meuPapel = projeto?.meu_papel ?? null;
     const isOwner = meuPapel === 'DONO' || (!!usuario?.id && projeto?.autor?.id === usuario.id);
     const isCollaborator = meuPapel === 'PRODUTOR' || meuPapel === 'MUSICO';
@@ -236,19 +250,20 @@ function Studio() {
     if (erro) return <div className="error-msg">{erro}</div>;
     if (!projeto) return <div className="error-msg">Projeto não encontrado.</div>;
 
-    const camadasPendentes = (projeto.camadas || []).filter(c => !c.esta_aprovada).length;
+    const camadas = projeto.camadas || [];
+    const camadasPendentes = camadas.filter(c => !c.esta_aprovada).length;
+    const camadasAprovadas = camadas.length - camadasPendentes;
+
     const tabs: { id: string; label: string; icon: React.ReactNode; count?: number; alert?: boolean }[] = [
-        { id: 'tracks', label: 'Tracks', icon: <Music size={18} />, count: (projeto.camadas || []).length + 1 },
+        { id: 'tracks', label: 'Faixas', icon: <Music size={18} />, count: camadas.length + 1 },
         { id: 'mural', label: 'Mural', icon: <MessageSquare size={18} /> },
         { id: 'sugestoes', label: 'Sugestões', icon: <Lightbulb size={18} /> },
         { id: 'colaboradores', label: 'Colaboradores', icon: <Users size={18} /> },
     ];
-    // Quem aprova vê quantas camadas esperam por ele na própria aba.
     if (podeAprovar && camadasPendentes > 0) {
-        tabs[0] = { ...tabs[0], count: camadasPendentes, alert: true, label: 'Tracks pendentes' };
+        tabs[0] = { ...tabs[0], count: camadasPendentes, alert: true, label: 'Faixas pendentes' };
     }
 
-    // Setas/Home/End movem entre abas (padrão WAI-ARIA para tablist).
     const onTabKeyDown = (e: React.KeyboardEvent, current: string) => {
         const index = tabs.findIndex(t => t.id === current);
         let next = index;
@@ -266,17 +281,22 @@ function Studio() {
         <div className="studio-page">
             <SEOHead
                 title={`Estúdio: ${projeto.titulo}`}
-                description={`Estúdio do projeto "${projeto.titulo}" - BPM: ${projeto.bpm}${projeto.genero ? `, Gênero: ${projeto.genero}` : ''}. Colabore em tempo real.`}
+                description={`Estúdio do projeto "${projeto.titulo}" - BPM: ${projeto.bpm}${projeto.genero ? `, Gênero: ${rotuloGenero(projeto.genero)}` : ''}. Colabore em tempo real.`}
                 url={`/studio/${id}`}
             />
             <header className="studio-header">
                 <div className="studio-header-main">
                     <p className="studio-eyebrow">Estúdio</p>
                     <h1>{projeto.titulo}</h1>
+                    {projeto.descricao && (
+                        <p style={{ margin: '0 0 0.65rem', fontSize: 'var(--text-sm)', color: 'var(--texto-secundario)', maxWidth: '64ch' }}>
+                            {projeto.descricao}
+                        </p>
+                    )}
                     <div className="studio-chips">
                         <span className="chip chip-mono" title="Andamento do projeto">{projeto.bpm} BPM</span>
                         {projeto.escala && <span className="chip chip-mono" title="Tonalidade">{projeto.escala}</span>}
-                        {projeto.genero && <span className="chip">{projeto.genero}</span>}
+                        {projeto.genero && <span className="chip">{rotuloGenero(projeto.genero)}</span>}
                         <span className={`status-projeto status-${(projeto.status ?? 'IDEIA').toLowerCase()}`}>{rotuloStatus(projeto.status)}</span>
                         {meuPapel && <span className={`papel-badge papel-${meuPapel.toLowerCase()}`}>Você: {rotuloPapel(meuPapel)}</span>}
                     </div>
@@ -284,11 +304,11 @@ function Studio() {
 
                 <div className="studio-header-actions">
                     {podeEnviar && (
-                        <button className="btn-primary-studio" onClick={() => setChoiceModalOpen(true)}>
-                            <Mic size={18} /> Gravar
+                        <button type="button" className="btn-primary-studio" onClick={() => setChoiceModalOpen(true)}>
+                            <Mic size={18} /> Gravar / Enviar Camada
                         </button>
                     )}
-                    <button className="btn-secondary-studio" onClick={() => handleExport('mp3')} disabled={exporting}>
+                    <button type="button" className="btn-secondary-studio" onClick={() => handleExport('mp3')} disabled={exporting}>
                         <Download size={18} /> {exporting ? 'Gerando...' : 'Exportar MP3'}
                     </button>
                     <ActionMenu
@@ -298,7 +318,7 @@ function Studio() {
                             { label: 'Exportar WAV (sem perdas)', icon: <Download size={14} />, disabled: exporting, onSelect: () => handleExport('wav') },
                             ...(isOwner ? [
                                 { label: 'Editar áudio guia', icon: <Pencil size={14} />, onSelect: () => setGuideEditorOpen(true) },
-                                { label: 'Editar projeto', icon: <Pencil size={14} />, onSelect: () => setEditModalOpen(true) },
+                                { label: 'Editar informações do projeto', icon: <Pencil size={14} />, onSelect: () => setEditModalOpen(true) },
                                 { label: 'Excluir projeto', icon: <Trash2 size={14} />, danger: true, onSelect: () => setDeleteModalOpen(true) },
                             ] : []),
                         ]}
@@ -311,6 +331,7 @@ function Studio() {
             <div className="studio-tabs" role="tablist" aria-label="Seções do estúdio">
                 {tabs.map(tab => (
                     <button
+                        type="button"
                         key={tab.id}
                         id={`studio-tab-${tab.id}`}
                         role="tab"
@@ -331,71 +352,109 @@ function Studio() {
             </div>
 
             <main className="studio-content" role="tabpanel" id={`studio-panel-${activeTab}`} aria-labelledby={`studio-tab-${activeTab}`}>
-                {/* As faixas continuam montadas (só escondidas) nas outras abas: a música não para ao trocar de aba. */}
                 <div className="studio-tracks" style={activeTab === 'tracks' ? undefined : { display: 'none' }}>
-                        {(projeto.camadas || []).length === 0 && (
-                            <div className="studio-empty">
-                                <WaveArt bars={36} />
-                                <h3>Nenhuma camada ainda</h3>
-                                <p>O áudio guia já está pronto. {podeEnviar ? 'Grave a primeira camada e comece a construir a música.' : 'Quando alguém gravar, as camadas aparecem aqui.'}</p>
+                    {camadas.length === 0 && (
+                        <div className="studio-empty">
+                            <WaveArt bars={36} />
+                            <h3>Nenhuma camada somada ainda</h3>
+                            <p>O áudio guia já está pronto. {podeEnviar ? 'Grave ouvindo a guia nos fones ou envie a primeira camada para construir o arranjo.' : 'Quando alguém gravar, as camadas aparecem aqui.'}</p>
+                            {podeEnviar && (
+                                <button type="button" className="btn-primary-studio" onClick={() => setChoiceModalOpen(true)}>
+                                    <Mic size={18} /> Gravar a primeira camada
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {camadas.length > 0 && (
+                        <div className="studio-mix-toolbar" role="toolbar" aria-label="Opções de escuta e visualização">
+                            <div className="mix-filter-group" role="group" aria-label="Quais camadas ouvir">
+                                <span className="mix-toolbar-label"><Headphones size={14} /> Escutar:</span>
+                                <button
+                                    type="button"
+                                    className={`mix-pill-btn ${listenMode === 'all' ? 'active' : ''}`}
+                                    onClick={() => setListenMode('all')}
+                                    aria-pressed={listenMode === 'all'}
+                                >
+                                    Todas ({camadas.length + 1})
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`mix-pill-btn ${listenMode === 'approved' ? 'active' : ''}`}
+                                    onClick={() => setListenMode('approved')}
+                                    aria-pressed={listenMode === 'approved'}
+                                    title="Ouve apenas a Guia e as camadas aprovadas — exatamente o que será exportado em MP3/WAV"
+                                >
+                                    Mix Aprovado ({camadasAprovadas + 1})
+                                </button>
+                            </div>
+
+                            <div className="mix-filter-group">
+                                <button
+                                    type="button"
+                                    className="mix-pill-btn"
+                                    onClick={() => setProportionalView(v => !v)}
+                                    title={proportionalView ? 'Expandir todas as ondas para 100% da largura' : 'Mostrar ondas proporcionais à linha do tempo'}
+                                >
+                                    {proportionalView ? <><AlignLeft size={14} /> Proporcional ao tempo</> : <><Maximize2 size={14} /> Largura cheia</>}
+                                </button>
+
                                 {podeEnviar && (
-                                    <button className="btn-primary-studio" onClick={() => setChoiceModalOpen(true)}>
-                                        <Mic size={18} /> Gravar a primeira camada
+                                    <button type="button" className="mix-pill-btn primary" onClick={() => setChoiceModalOpen(true)}>
+                                        <Mic size={14} /> + Camada
                                     </button>
                                 )}
                             </div>
-                        )}
+                        </div>
+                    )}
 
-                        {/* Com camadas, o atalho fica no topo da lista: não some para o fim de uma lista longa. */}
-                        {(projeto.camadas || []).length > 0 && podeEnviar && (
-                            <button type="button" className="studio-add-layer" onClick={() => setChoiceModalOpen(true)}>
-                                <Mic size={16} /> Adicionar camada
-                            </button>
-                        )}
+                    <WaveformTrack
+                        engine={engine}
+                        audioUrl={projeto.audio_guia}
+                        nome="Áudio Guia"
+                        autor={projeto.autor?.nome_completo}
+                        layerId="__guide__"
+                        delayOffset={0}
+                        volume={1.0}
+                        colorIndex={0}
+                        isGuia={true}
+                        proportionalTimeline={proportionalView}
+                    />
 
+                    {camadas.map((camada: Camada, index: number) => (
                         <WaveformTrack
+                            key={camada.id}
                             engine={engine}
-                            audioUrl={projeto.audio_guia}
-                            nome="Áudio Guia"
-                            autor={projeto.autor?.nome_completo}
-                            layerId="__guide__"
-                            delayOffset={0}
-                            volume={1.0}
-                            colorIndex={0}
-                            isGuia={true}
+                            audioUrl={camada.audio_url}
+                            nome={camada.instrumento_tag}
+                            nomeTrilha={camada.nome_trilha}
+                            autor={camada.autor?.nome_completo}
+                            layerId={camada.id}
+                            delayOffset={camada.delay_offset}
+                            volume={camada.volume_padrao}
+                            projectBpm={projeto.bpm}
+                            bpmOriginal={camada.bpm_original}
+                            colorIndex={index + 1}
+                            isGuia={false}
+                            estaAprovada={camada.esta_aprovada}
+                            isOwner={isOwner}
+                            isCollaborator={isCollaborator}
+                            canApprove={podeAprovar}
+                            isLayerAuthor={!!usuario?.id && camada.autor?.id === usuario.id}
+                            meuPapel={isOwner ? 'DONO' : meuPapel}
+                            usuarioId={usuario?.id}
+                            totalVersoes={camada.totalVersoes || 0}
+                            versaoAtual={camada.versaoAtual || null}
+                            proportionalTimeline={proportionalView}
+                            forceMutedByFilter={listenMode === 'approved' && !camada.esta_aprovada}
+                            saving={saving === camada.id}
+                            onSave={handleSaveLayer}
+                            onAuthorize={handleAuthorizeLayer}
+                            onDelete={handleDeleteLayer}
+                            onEdit={handleEditLayer}
+                            onVersionChange={refetchProjeto}
                         />
-
-                        {(projeto.camadas || []).map((camada: Camada, index: number) => (
-                            <WaveformTrack
-                                key={camada.id}
-                                engine={engine}
-                                audioUrl={camada.audio_url}
-                                nome={camada.instrumento_tag}
-                                autor={camada.autor?.nome_completo}
-                                layerId={camada.id}
-                                delayOffset={camada.delay_offset}
-                                volume={camada.volume_padrao}
-                                projectBpm={projeto.bpm}
-                                bpmOriginal={camada.bpm_original}
-                                colorIndex={index + 1}
-                                isGuia={false}
-                                estaAprovada={camada.esta_aprovada}
-                                isOwner={isOwner}
-                                isCollaborator={isCollaborator}
-                                canApprove={podeAprovar}
-                                isLayerAuthor={!!usuario?.id && camada.autor?.id === usuario.id}
-                                meuPapel={isOwner ? 'DONO' : meuPapel}
-                                usuarioId={usuario?.id}
-                                totalVersoes={camada.totalVersoes || 0}
-                                versaoAtual={camada.versaoAtual || null}
-                                saving={saving === camada.id}
-                                onSave={handleSaveLayer}
-                                onAuthorize={handleAuthorizeLayer}
-                                onDelete={handleDeleteLayer}
-                                onEdit={handleEditLayer}
-                                onVersionChange={refetchProjeto}
-                            />
-                        ))}
+                    ))}
                 </div>
 
                 {activeTab === 'mural' && (
@@ -447,7 +506,6 @@ function Studio() {
                 isOpen={deleteModalOpen}
                 onClose={() => setDeleteModalOpen(false)}
             />
-
 
             <TransportBar engine={engine} />
 

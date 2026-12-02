@@ -2,9 +2,10 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import '../styles/Shared.css';
 import { URL_API_TESTE } from "../utility/url_apis";
-import { Heart, Music, Bookmark, Play, Pause } from "lucide-react";
+import { Heart, Music, Bookmark, Play, Pause, Loader2 } from "lucide-react";
 import type { Project } from "../types";
 import { rotuloStatus } from '../utility/papeis';
+import { rotuloGenero } from '../utility/generos';
 import { useFeedback } from '../contexts/FeedbackContext';
 import { previewPlayer } from '../utility/previewPlayer';
 import { usePreviewStatus, usePreviewProgress } from '../hooks/usePreview';
@@ -13,6 +14,7 @@ import { Avatar } from './Avatar';
 
 interface ProjectCardProps {
     proj: Project
+    onFavoriteChange?: (projectId: string, favorited: boolean) => void
 }
 
 /** Onda preenchida até o ponto tocado; só existe no card cuja prévia está ativa. */
@@ -29,8 +31,10 @@ function PreviewButton({ id, url, titulo }: { id: string, url: string, titulo: s
     const feedback = useFeedback();
     const status = usePreviewStatus(id);
     const playing = status === 'playing';
+    const loading = status === 'loading';
 
     function handleToggle() {
+        if (loading) return;
         previewPlayer.toggle(id, url).catch(() => feedback.error("Não foi possível tocar a prévia."));
     }
 
@@ -40,10 +44,11 @@ function PreviewButton({ id, url, titulo }: { id: string, url: string, titulo: s
                 type="button"
                 className="btn-preview"
                 onClick={handleToggle}
-                aria-label={playing ? `Pausar prévia de ${titulo}` : `Ouvir prévia de ${titulo}`}
+                disabled={loading}
+                aria-label={loading ? `Carregando prévia de ${titulo}` : playing ? `Pausar prévia de ${titulo}` : `Ouvir prévia de ${titulo}`}
                 aria-pressed={playing}
             >
-                {playing ? <Pause size={16} /> : <Play size={16} />}
+                {loading ? <Loader2 size={16} className="spin" /> : playing ? <Pause size={16} /> : <Play size={16} />}
             </button>
             <div className="preview-wave">
                 <WaveArt bars={32} />
@@ -53,7 +58,7 @@ function PreviewButton({ id, url, titulo }: { id: string, url: string, titulo: s
     );
 }
 
-function ProjectCardInner({ proj }: ProjectCardProps) {
+function ProjectCardInner({ proj, onFavoriteChange }: ProjectCardProps) {
     const feedback = useFeedback();
     const [isLiked, setIsLiked] = React.useState(proj.userHasLiked ?? false);
     const [likesCount, setLikesCount] = React.useState(proj._count.likes);
@@ -107,6 +112,7 @@ function ProjectCardInner({ proj }: ProjectCardProps) {
             if (!response.ok) throw new Error(data.mensagem || "Erro ao favoritar.");
 
             setIsFavorited(data.favoritado);
+            onFavoriteChange?.(proj.id, data.favoritado);
         } catch (err) {
             setIsFavorited(prevFavorited);
             feedback.error(err instanceof TypeError ? "Erro de conexão ao favoritar." : (err as Error).message);
@@ -170,7 +176,7 @@ function ProjectCardInner({ proj }: ProjectCardProps) {
                     ) : (
                         <strong>{proj.autor?.nome_completo || "Anônimo"}</strong>
                     )}
-                    <small> • {proj.genero}</small>
+                    <small> • {rotuloGenero(proj.genero)}</small>
                 </div>
                 <Link to={studioUrl} className="btn-small" tabIndex={-1} aria-hidden="true">
                     Entrar no Studio

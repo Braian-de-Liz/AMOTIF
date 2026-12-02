@@ -42,20 +42,20 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
 
     const handleMerge = async (branch: LayerBranch) => {
         const ok = await feedback.confirm({
-            title: 'Fazer merge',
-            message: `Fazer merge de "${branch.nome}" para main? Isso criará uma nova versão na branch principal.`,
-            confirmLabel: 'Fazer merge',
+            title: 'Aplicar variação à trilha principal',
+            message: `Tornar "${branch.nome}" a nova versão principal desta faixa? O histórico anterior continuará salvo.`,
+            confirmLabel: 'Aplicar variação',
         });
         if (!ok) return;
 
         setMerging(branch.id);
         setError(null);
         try {
-            await mergeBranch(layerId, branch.id, `Merge de '${branch.nome}'`);
+            await mergeBranch(layerId, branch.id, `Aplicada variação '${branch.nome}'`);
             onMerge?.();
             onClose();
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Erro ao fazer merge');
+            setError(err instanceof Error ? err.message : 'Erro ao aplicar variação');
         } finally {
             setMerging(null);
         }
@@ -64,8 +64,8 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
     const handleDelete = async (branch: LayerBranch) => {
         if (branch.isMain) return;
         const ok = await feedback.confirm({
-            title: 'Excluir branch',
-            message: `Excluir a branch "${branch.nome}"?`,
+            title: 'Excluir variação',
+            message: `Excluir a variação "${branch.nome}"?`,
             confirmLabel: 'Excluir',
             danger: true,
         });
@@ -76,7 +76,7 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
             await deleteBranch(layerId, branch.id);
             setBranches(prev => prev.filter(b => b.id !== branch.id));
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Erro ao excluir branch');
+            setError(err instanceof Error ? err.message : 'Erro ao excluir variação');
         } finally {
             setDeleting(null);
         }
@@ -100,7 +100,7 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
                 ref={dialogRef}
             >
                 <div className="branch-manager-header">
-                    <h3 id="branch-manager-title"><GitBranch size={18} /> Gerenciar Branches</h3>
+                    <h3 id="branch-manager-title"><GitBranch size={18} /> Variações da Faixa</h3>
                     <button className="btn-icon" onClick={onClose} aria-label="Fechar">
                         <X size={18} />
                     </button>
@@ -113,7 +113,7 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
                             <span>Carregando...</span>
                         </div>
                     ) : branches.length === 0 ? (
-                        <p className="branch-empty">Nenhuma branch encontrada.</p>
+                        <p className="branch-empty">Nenhuma variação encontrada.</p>
                     ) : (
                         <div className="branch-list">
                             {branches.map((branch) => (
@@ -121,18 +121,18 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
                                     <div className="branch-manager-header-row">
                                         <div className="branch-manager-name">
                                             {branch.isMain && (
-                                                <span className="main-badge">main</span>
+                                                <span className="main-badge">Principal</span>
                                             )}
-                                            <span className={branch.id === currentBranch?.id ? 'current' : ''}>{branch.nome}</span>
-                                            {branch.id === currentBranch?.id && <span className="current-badge">atual</span>}
+                                            <span className={branch.id === currentBranch?.id ? 'current' : ''}>{branch.isMain && branch.nome === 'main' ? 'Trilha principal' : branch.nome}</span>
+                                            {branch.id === currentBranch?.id && <span className="current-badge">ativa</span>}
                                         </div>
                                     </div>
 
                                     <div className="branch-manager-meta">
                                         <div className="branch-version-info">
-                                            <span><strong>Head:</strong> v{branch.headVersion.versionNumber}</span>
+                                            <span><strong>Take atual:</strong> v{branch.headVersion.versionNumber}</span>
                                             <ArrowRight size={14} />
-                                            <span><strong>Base:</strong> v{branch.baseVersion.versionNumber}</span>
+                                            <span><strong>Origem:</strong> v{branch.baseVersion.versionNumber}</span>
                                         </div>
                                         <div className="branch-author">por {branch.createdBy.nome_completo}</div>
                                     </div>
@@ -149,7 +149,7 @@ function BranchManager({ layerId, isOpen, onClose, onMerge, currentVersionId }: 
                                                 ) : (
                                                     <>
                                                         <GitMerge size={14} />
-                                                        Merge para main
+                                                        Tornar principal
                                                     </>
                                                 )}
                                             </button>

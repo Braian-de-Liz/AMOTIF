@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import { previewPlayer } from '../utility/previewPlayer';
 
-type PreviewStatus = 'idle' | 'paused' | 'playing';
+type PreviewStatus = 'idle' | 'loading' | 'paused' | 'playing';
 
 /** Estado da prévia de um card. Devolve um valor primitivo para que só o card afetado renderize de novo. */
 function usePreviewStatus(id: string): PreviewStatus {
     return useSyncExternalStore(previewPlayer.subscribe, () => {
-        const { id: activeId, playing } = previewPlayer.getState();
+        const { id: activeId, playing, loading } = previewPlayer.getState();
         if (activeId !== id) return 'idle';
+        if (loading) return 'loading';
         return playing ? 'playing' : 'paused';
     });
 }

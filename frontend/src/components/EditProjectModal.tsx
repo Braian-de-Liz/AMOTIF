@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { URL_API_TESTE } from '../utility/url_apis';
-import { projectSchema, generos } from '../schemas/projectSchema';
+import { projectSchema } from '../schemas/projectSchema';
+import { GENEROS_OPCOES } from '../utility/generos';
 import { formatZodErrors } from '../utility/validationHelpers';
 import { Modal } from './Modal';
 import { Pencil } from 'lucide-react';
@@ -111,9 +112,9 @@ function EditProjectModal({ projeto, isOpen, onClose, onUpdated }: EditProjectMo
                             onChange={(e) => setGenero(e.target.value)}
                             required
                         >
-                            {generos.map(g => (
-                                <option key={g} value={g}>
-                                    {g.replace('_', ' ')}
+                            {GENEROS_OPCOES.map(g => (
+                                <option key={g.value} value={g.value}>
+                                    {g.label}
                                 </option>
                             ))}
                         </select>

@@ -6,6 +6,8 @@ interface PreviewState {
     playing: boolean
     /** Fração tocada, de 0 a 1. */
     progress: number
+    /** Indica que o navegador ainda está carregando/iniciando a mídia. */
+    loading?: boolean
 }
 
 const IDLE: PreviewState = { id: null, playing: false, progress: 0 };
@@ -53,9 +55,13 @@ async function toggle(id: string, url: string): Promise<void> {
         emit({ id, playing: false, progress: 0 });
     }
 
-    emit({ ...state, playing: true });
+    const currentProgress = state.id === id ? state.progress : 0;
+    emit({ id, playing: false, progress: currentProgress, loading: true });
     try {
         await el.play();
+        if (state.id === id) {
+            emit({ id, playing: true, progress: el.duration ? Math.min(1, el.currentTime / el.duration) : currentProgress });
+        }
     } catch (err) {
         // Outra prévia pode ter assumido enquanto esta carregava: só limpa se ainda for a ativa.
         if (state.id === id) emit(IDLE);

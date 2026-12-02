@@ -169,7 +169,7 @@ function StudioColaboradores({ projetoId, isOwner }: StudioColaboradoresProps) {
                                 type="email"
                                 value={inviteEmail}
                                 onChange={(e) => setInviteEmail(e.target.value)}
-                                placeholder="Email do musician"
+                                placeholder="E-mail do músico"
                                 className="invite-input"
                                 required
                             />
@@ -290,7 +290,7 @@ function StudioColaboradores({ projetoId, isOwner }: StudioColaboradoresProps) {
                     </div>
                 ) : (
                     <div className="empty-colabs">
-                        <p>Nenhum colaborador ainda. Convide musicians para ajudar!</p>
+                        <p>Nenhum colaborador ainda. Convide músicos para colaborar!</p>
                     </div>
                 )}
             </div>

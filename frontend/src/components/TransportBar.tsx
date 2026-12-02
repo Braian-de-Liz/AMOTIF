@@ -43,12 +43,16 @@ function TransportBar({ engine }: TransportBarProps) {
             playheadRef.current.style.left = `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%`
         }
         if (clockRef.current) clockRef.current.textContent = formatClock(position)
+        if (scrubberRef.current) {
+            scrubberRef.current.setAttribute('aria-valuenow', String(Math.round(position)))
+            scrubberRef.current.setAttribute('aria-valuetext', formatClock(position))
+        }
     })
 
     const { duration, playing, loop } = state
     const ready = duration > 0
 
-    // ---------- atalhos ----------
+    // ---------- atalhos globais ----------
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             if (isShortcutBlocked(event)) return
@@ -62,6 +66,10 @@ function TransportBar({ engine }: TransportBarProps) {
                 case 'Home':
                     event.preventDefault()
                     engine.seek(0)
+                    break
+                case 'End':
+                    event.preventDefault()
+                    engine.seek(engine.getState().duration)
                     break
                 case 'ArrowLeft':
                     event.preventDefault()
@@ -77,6 +85,36 @@ function TransportBar({ engine }: TransportBarProps) {
         document.addEventListener('keydown', onKeyDown)
         return () => document.removeEventListener('keydown', onKeyDown)
     }, [engine])
+
+    // ---------- teclado direto no slider (WAI-ARIA) ----------
+    const onScrubberKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (!ready) return
+        const step = e.shiftKey ? 1 : SKIP_SECONDS
+        switch (e.key) {
+            case 'ArrowRight':
+            case 'ArrowUp':
+                e.preventDefault()
+                e.stopPropagation()
+                engine.seek(engine.getPosition() + step)
+                break
+            case 'ArrowLeft':
+            case 'ArrowDown':
+                e.preventDefault()
+                e.stopPropagation()
+                engine.seek(engine.getPosition() - step)
+                break
+            case 'Home':
+                e.preventDefault()
+                e.stopPropagation()
+                engine.seek(0)
+                break
+            case 'End':
+                e.preventDefault()
+                e.stopPropagation()
+                engine.seek(duration)
+                break
+        }
+    }
 
     // ---------- linha do tempo: clique = ir; arrastar = selecionar loop ----------
     const fractionAt = (clientX: number) => {
@@ -130,6 +168,7 @@ function TransportBar({ engine }: TransportBarProps) {
         <div className="transport-bar" role="region" aria-label="Reprodução">
             <div className="transport-buttons">
                 <button
+                    type="button"
                     className="transport-btn"
                     onClick={() => engine.stop()}
                     disabled={!ready}
@@ -139,6 +178,7 @@ function TransportBar({ engine }: TransportBarProps) {
                     <Square size={16} />
                 </button>
                 <button
+                    type="button"
                     className="transport-btn transport-play"
                     onClick={() => (playing ? engine.pause() : engine.play())}
                     disabled={!ready}
@@ -166,11 +206,12 @@ function TransportBar({ engine }: TransportBarProps) {
                 aria-valuenow={Math.round(engine.getPosition())}
                 aria-valuetext={formatClock(engine.getPosition())}
                 aria-disabled={!ready}
+                onKeyDown={onScrubberKeyDown}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
                 onPointerCancel={cancelDrag}
-                title={ready ? 'Clique para ir a um ponto; arraste para repetir um trecho' : 'Carregando faixas…'}
+                title={ready ? 'Clique para ir a um ponto; arraste para repetir um trecho; Setas ajustam 5s (Shift = 1s)' : 'Carregando faixas…'}
             >
                 {region && (
                     <div
@@ -183,6 +224,7 @@ function TransportBar({ engine }: TransportBarProps) {
 
             {loop && ready ? (
                 <button
+                    type="button"
                     className="transport-loop active"
                     onClick={() => engine.setLoop(null)}
                     title="Parar de repetir o trecho"

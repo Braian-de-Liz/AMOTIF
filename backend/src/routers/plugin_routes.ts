@@ -11,6 +11,7 @@ import { Get_user } from "./user/get_user.js";
 import { Get_user_with_counts } from "./user/get_user_with_counts.js";
 import { Patch_bio } from "./user/post_bio.js";
 import { Patch_Instrumentos } from "./user/instrumentos.js";
+import { Patch_Avatar } from "./user/avatar.js";
 import { Recuperar_senha } from './user/forgot_password.js'
 
 import { post_project } from "./projetos/create_project.js";
@@ -85,6 +86,7 @@ const Plugin_Routes: FastifyPluginAsync = async (Fastify) => {
     Fastify.register(Get_user_with_counts);
     Fastify.register(Patch_bio);
     Fastify.register(Patch_Instrumentos);
+    Fastify.register(Patch_Avatar);
     Fastify.register(Recuperar_senha);
     Fastify.register(logout_user);
 

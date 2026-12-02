@@ -13,6 +13,7 @@ import { Get_user } from "../src/routers/user/get_user.js";
 import { Get_user_with_counts } from "../src/routers/user/get_user_with_counts.js";
 import { Patch_bio } from "../src/routers/user/post_bio.js";
 import { Patch_Instrumentos } from "../src/routers/user/instrumentos.js";
+import { Patch_Avatar } from "../src/routers/user/avatar.js";
 import { Recuperar_senha } from "../src/routers/user/forgot_password.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
 import { notiTypeMock } from "./helpers/noti_type.js";
@@ -50,6 +51,7 @@ async function buildApp(): Promise<FastifyInstance> {
   app.register(Get_user_with_counts, { prefix: "/api" });
   app.register(Patch_bio, { prefix: "/api" });
   app.register(Patch_Instrumentos, { prefix: "/api" });
+  app.register(Patch_Avatar, { prefix: "/api" });
   app.register(Recuperar_senha, { prefix: "/api" });
 
   await app.ready();
@@ -443,5 +445,31 @@ describe("User Routes - Happy Paths", () => {
     });
 
     expect(res.statusCode).toBe(200);
+  });
+
+  it("deve atualizar avatar com URL segura e rejeitar javascript: URL", async () => {
+    const okRes = await app.inject({
+      method: "PATCH",
+      url: `/api/usuario/${VALID_UUID}/avatar`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { avatar_url: "https://example.com/foto.webp" },
+    });
+    expect(okRes.statusCode).toBe(200);
+
+    const badRes = await app.inject({
+      method: "PATCH",
+      url: `/api/usuario/${VALID_UUID}/avatar`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { avatar_url: "javascript:alert(1)" },
+    });
+    expect(badRes.statusCode).toBe(400);
+
+    const forbiddenRes = await app.inject({
+      method: "PATCH",
+      url: `/api/usuario/${OTHER_UUID}/avatar`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { avatar_url: "https://example.com/foto.webp" },
+    });
+    expect(forbiddenRes.statusCode).toBe(403);
   });
 });

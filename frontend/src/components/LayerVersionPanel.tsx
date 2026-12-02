@@ -133,13 +133,13 @@ function LayerVersionPanel({ layerId, isOpen, onClose, onRollback, onRestoreInPl
                             className={`version-tab ${activeTab === 'versions' ? 'active' : ''}`}
                             onClick={() => setActiveTab('versions')}
                         >
-                            <History size={16} /> Versões
+                            <History size={16} /> Histórico de Takes
                         </button>
                         <button
                             className={`version-tab ${activeTab === 'branches' ? 'active' : ''}`}
                             onClick={() => { setActiveTab('branches'); setBranchManagerOpen(true); }}
                         >
-                            <GitBranch size={16} /> Branches
+                            <GitBranch size={16} /> Variações
                         </button>
                     </div>
                     <button className="btn-icon" onClick={onClose} aria-label="Fechar">

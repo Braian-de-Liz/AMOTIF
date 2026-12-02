@@ -7,22 +7,76 @@
     align-items: center;
     justify-content: center;
     min-height: 100vh;
-    padding: 2rem 1rem;
-    padding-bottom: 5rem;
-    gap: 3rem;
+    padding: 2rem 1rem 4rem;
+    gap: 1.75rem;
     background: var(--fundo);
     position: relative;
-    overflow: hidden;
+    overflow-x: hidden;
 }
 
 .cadastro-hero {
-    display: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    max-width: 420px;
+    text-align: center;
+    animation: fadeIn 0.3s ease-out;
+}
+
+.cadastro-hero-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 0.75rem;
+}
+
+.cadastro-hero-logo {
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
+}
+
+.cadastro-hero h2 {
+    color: var(--verde-tinta);
+    font-size: var(--text-2xl);
+    margin-bottom: var(--space-2xs);
+}
+
+.cadastro-hero p {
+    color: var(--texto-secundario);
+    font-size: var(--text-sm);
+    line-height: 1.6;
 }
 
 .cadastro-form-wrapper {
     width: 100%;
     max-width: 480px;
     z-index: 1;
+}
+
+.field-inline-error {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: var(--text-xs);
+    color: var(--erro-texto);
+    font-weight: 500;
+}
+
+.field-privacy-note,
+.password-hint-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.35rem;
+    font-size: var(--text-xs);
+    color: var(--texto-secundario);
+    line-height: 1.4;
+}
+
+.password-hint-inline.ok {
+    color: var(--sucesso-texto);
+    font-weight: 600;
 }
 
 .cadastro-footer {
@@ -62,62 +116,29 @@
     .cadastro-page {
         flex-direction: row;
         padding: 3rem;
-        padding-bottom: 3rem;
         gap: 4rem;
     }
 
-    .cadastro-hero {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        max-width: 400px;
-        text-align: center;
-        animation: fadeIn 0.3s ease-out;
-    }
-
     .cadastro-hero-icon {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin-bottom: 1.5rem;
-        transition: transform 0.2s ease;
-    }
-
-    .cadastro-hero-icon:hover {
-        transform: scale(1.03);
+        margin-bottom: 1.25rem;
     }
 
     .cadastro-hero-logo {
-        width: 100px;
-        height: 100px;
-        object-fit: contain;
+        width: 96px;
+        height: 96px;
     }
 
     .cadastro-hero h2 {
-        color: var(--verde-tinta);
         font-size: var(--text-3xl);
         margin-bottom: var(--space-sm);
     }
 
     .cadastro-hero p {
-        color: var(--texto-secundario);
         font-size: var(--text-base);
         line-height: 1.7;
     }
 
     .cadastro-form-wrapper {
         animation: fadeIn 0.3s ease-out 0.1s both;
-    }
-}
-
-@media (max-width: 768px) {
-    .cadastro-page {
-        padding: 1.5rem 1rem;
-        padding-bottom: 5rem;
-    }
-
-    .cadastro-form-wrapper {
-        animation: fadeIn 0.3s ease-out;
     }
 }

@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import { URL_API_TESTE } from '../utility/url_apis';
-import { projectSchema, generos } from '../schemas/projectSchema';
+import { projectSchema } from '../schemas/projectSchema';
+import { GENEROS_OPCOES } from '../utility/generos';
 import { formatZodErrors } from '../utility/validationHelpers';
 import { Modal } from './Modal';
 import { checkUploadSize, uploadAudioFile } from '../utility/uploadAudio';
@@ -174,7 +175,7 @@ function CreateProjectModal({ isOpen, onClose, onProjectCreated }: CreateProject
                         value={formData.genero}
                         onChange={e => setFormData({ ...formData, genero: e.target.value })}
                     >
-                        {generos.map(g => <option key={g} value={g}>{g}</option>)}
+                        {GENEROS_OPCOES.map(g => <option key={g.value} value={g.value}>{g.label}</option>)}
                     </select>
                 </div>
 
