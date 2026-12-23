@@ -3,8 +3,9 @@ import { useApi } from '../hooks/useApi';
 import { URL_API_TESTE } from '../utility/url_apis';
 import { criarSugestaoSchema } from '../schemas/sugestaoSchema';
 import { formatZodErrors } from '../utility/validationHelpers';
-import { Lightbulb, Trash2, ChevronDown } from 'lucide-react';
+import { Lightbulb, Trash2, ChevronDown, Plus, X } from 'lucide-react';
 import { useUserData } from '../contexts/UserDataContext';
+import { useFeedback } from '../contexts/FeedbackContext';
 import type { Sugestao } from '../types';
 
 interface StudioSugestoesProps {
@@ -25,9 +26,11 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
     );
 
     const { usuario } = useUserData();
+    const feedback = useFeedback();
     const currentUserId = usuario?.id || '';
     const [titulo, setTitulo] = useState('');
     const [descricao, setDescricao] = useState('');
+    const [showForm, setShowForm] = useState(false);
     const [posting, setPosting] = useState(false);
     const [postError, setPostError] = useState<string | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -55,6 +58,8 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
             if (response.ok) {
                 setTitulo('');
                 setDescricao('');
+                setShowForm(false);
+                feedback.success('Sugestão enviada!');
                 refetch();
             } else {
                 const result = await response.json();
@@ -67,7 +72,15 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
         }
     };
 
-    const handleDelete = async (sugestaoId: string) => {
+    const handleDelete = async (sugestaoId: string, sugestaoTitulo: string) => {
+        const ok = await feedback.confirm({
+            title: 'Excluir sugestão',
+            message: `Deseja excluir a sugestão "${sugestaoTitulo}"?`,
+            confirmLabel: 'Excluir',
+            danger: true,
+        });
+        if (!ok) return;
+
         setDeletingId(sugestaoId);
         try {
             const response = await fetch(`${URL_API_TESTE}/sugestoes/${sugestaoId}`, {
@@ -76,6 +89,7 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
             });
 
             if (response.ok) {
+                feedback.info('Sugestão excluída.');
                 refetch();
             } else {
                 const result = await response.json();
@@ -119,27 +133,79 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
         <div className="studio-sugestoes">
             {(error || postError) && <div className="error-msg">{error || postError}</div>}
 
-            <div className="sugestoes-filtros">
-                <button
-                    className={`filtro-btn ${filtroStatus === '' ? 'active' : ''}`}
-                    onClick={() => setFiltroStatus('')}
-                >
-                    Todas
-                </button>
-                {Object.entries(statusConfig).map(([key, config]) => (
+            <div className="sugestoes-top-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div className="sugestoes-filtros" style={{ marginBottom: 0 }}>
                     <button
-                        key={key}
-                        className={`filtro-btn ${filtroStatus === key ? 'active' : ''}`}
-                        onClick={() => setFiltroStatus(key)}
+                        type="button"
+                        className={`filtro-btn ${filtroStatus === '' ? 'active' : ''}`}
+                        onClick={() => setFiltroStatus('')}
                     >
-                        {config.label}
+                        Todas ({sugestoes.length})
                     </button>
-                ))}
+                    {Object.entries(statusConfig).map(([key, config]) => (
+                        <button
+                            type="button"
+                            key={key}
+                            className={`filtro-btn ${filtroStatus === key ? 'active' : ''}`}
+                            onClick={() => setFiltroStatus(key)}
+                        >
+                            {config.label}
+                        </button>
+                    ))}
+                </div>
+                <button
+                    type="button"
+                    className="btn-primary-studio"
+                    onClick={() => setShowForm(v => !v)}
+                >
+                    {showForm ? <><X size={16} /> Fechar formulário</> : <><Plus size={16} /> Nova Sugestão</>}
+                </button>
             </div>
+
+            {showForm && (
+                <form onSubmit={handleCreate} className="sugestao-form" style={{ marginBottom: '1.5rem', marginTop: 0 }}>
+                    <div className="form-group">
+                        <label htmlFor="sugestao-titulo">Título da sugestão</label>
+                        <input
+                            id="sugestao-titulo"
+                            type="text"
+                            value={titulo}
+                            onChange={(e) => setTitulo(e.target.value)}
+                            placeholder="Ex: Dobrar violões na entrada do refrão"
+                            required
+                            maxLength={100}
+                            autoFocus
+                        />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="sugestao-descricao">Detalhes</label>
+                        <textarea
+                            id="sugestao-descricao"
+                            className="modal-textarea"
+                            value={descricao}
+                            onChange={(e) => setDescricao(e.target.value)}
+                            placeholder="Descreva sua ideia de arranjo, letra ou mixagem..."
+                            required
+                            rows={3}
+                            maxLength={2000}
+                        />
+                    </div>
+                    <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn-cancel" onClick={() => setShowForm(false)}>
+                            Cancelar
+                        </button>
+                        <button type="submit" className="btn-confirm" disabled={posting || !titulo.trim() || !descricao.trim()}>
+                            {posting ? 'Enviando...' : 'Enviar Sugestão'}
+                        </button>
+                    </div>
+                </form>
+            )}
 
             <div className="sugestoes-lista">
                 {sugestoesFiltradas.length === 0 ? (
-                    <p className="empty-state">Nenhuma sugestão encontrada.</p>
+                    <p className="empty-state">
+                        {filtroStatus ? 'Nenhuma sugestão nesta etapa.' : 'Nenhuma sugestão ainda. Clique em "+ Nova Sugestão" para propor uma ideia!'}
+                    </p>
                 ) : (
                     sugestoesFiltradas.map(sugestao => (
                         <div key={sugestao.id} className="sugestao-card">
@@ -156,6 +222,7 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
                                                 value={sugestao.status}
                                                 onChange={(e) => handleStatusChange(sugestao.id, e.target.value)}
                                                 className="status-select"
+                                                aria-label={`Etapa da sugestão ${sugestao.titulo}`}
                                             >
                                                 {Object.entries(statusConfig).map(([key, config]) => (
                                                     <option key={key} value={key}>{config.label}</option>
@@ -166,10 +233,12 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
                                     )}
                                     {(sugestao.autor.id === currentUserId || isOwner) && (
                                         <button
+                                            type="button"
                                             className="btn-delete-sugestao"
-                                            onClick={() => handleDelete(sugestao.id)}
+                                            onClick={() => handleDelete(sugestao.id, sugestao.titulo)}
                                             disabled={deletingId === sugestao.id}
                                             title="Excluir sugestão"
+                                            aria-label={`Excluir sugestão ${sugestao.titulo}`}
                                         >
                                             <Trash2 size={14} />
                                         </button>
@@ -182,44 +251,13 @@ function StudioSugestoes({ projetoId, isOwner }: StudioSugestoesProps) {
                                     {sugestao.autor.nome_completo}
                                 </span>
                                 <span className="sugestao-data">
-                                    {new Date(sugestao.criado_em).toLocaleDateString()}
+                                    {new Date(sugestao.criado_em).toLocaleDateString('pt-BR')}
                                 </span>
                             </div>
                         </div>
                     ))
                 )}
             </div>
-
-            <form onSubmit={handleCreate} className="sugestao-form">
-                <div className="form-group">
-                    <label htmlFor="sugestao-titulo">Título</label>
-                    <input
-                        id="sugestao-titulo"
-                        type="text"
-                        value={titulo}
-                        onChange={(e) => setTitulo(e.target.value)}
-                        placeholder="Ex: Melhorar a mixagem do refrão"
-                        required
-                        maxLength={100}
-                    />
-                </div>
-                <div className="form-group">
-                    <label htmlFor="sugestao-descricao">Descrição</label>
-                    <textarea
-                        id="sugestao-descricao"
-                        className="modal-textarea"
-                        value={descricao}
-                        onChange={(e) => setDescricao(e.target.value)}
-                        placeholder="Descreva sua sugestão em detalhes..."
-                        required
-                        rows={3}
-                        maxLength={2000}
-                    />
-                </div>
-                <button type="submit" className="btn-confirm" disabled={posting || !titulo.trim() || !descricao.trim()}>
-                    {posting ? 'Enviando...' : 'Enviar Sugestão'}
-                </button>
-            </form>
         </div>
     );
 }

@@ -678,8 +678,15 @@ audio::-webkit-media-controls-panel {
     align-items: center;
 }
 
-.mural-post:hover .btn-delete-mural {
+.mural-post:hover .btn-delete-mural,
+.btn-delete-mural:focus-visible {
     opacity: 1;
+}
+
+@media (hover: none) {
+    .btn-delete-mural {
+        opacity: 0.75;
+    }
 }
 
 .btn-delete-mural:hover {
@@ -2808,6 +2815,17 @@ audio::-webkit-media-controls-panel {
     flex-shrink: 0;
     font-size: var(--text-xs);
     color: var(--texto-secundario);
+}
+
+@media (max-width: 768px) {
+    .transport-bar {
+        bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+        z-index: var(--z-sticky);
+    }
+
+    .studio-page {
+        padding-bottom: calc(156px + env(safe-area-inset-bottom, 0px));
+    }
 }
 
 @media (max-width: 720px) {

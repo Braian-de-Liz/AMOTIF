@@ -4,6 +4,7 @@ import { createLayerSchema } from '../schemas/createLayerSchema';
 import { formatZodErrors } from '../utility/validationHelpers';
 import { Modal } from './Modal';
 import { checkUploadSize, uploadAudioFile } from '../utility/uploadAudio';
+import { INSTRUMENTOS_SUGERIDOS } from '../utility/generos';
 
 interface CreateLayerModalProps {
     projetoId: string
@@ -147,6 +148,29 @@ function CreateLayerModal({ projetoId, isOpen, onClose, onLayerCreated }: Create
 
                 <div className="form-group">
                     <label htmlFor="layer-instrumento">Instrumento</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', marginBottom: '0.45rem' }}>
+                        {INSTRUMENTOS_SUGERIDOS.map(inst => (
+                            <button
+                                key={inst}
+                                type="button"
+                                onClick={() => {
+                                    setInstrumentoTag(inst);
+                                    if (!nomeTrilha.trim()) setNomeTrilha(inst);
+                                }}
+                                style={{
+                                    padding: '0.2rem 0.55rem',
+                                    borderRadius: 'var(--radius-full)',
+                                    fontSize: 'var(--text-xs)',
+                                    fontWeight: 600,
+                                    border: '1px solid var(--borda)',
+                                    background: instrumentoTag.toLowerCase() === inst.toLowerCase() ? 'var(--verde-musgo)' : 'var(--fundo)',
+                                    color: instrumentoTag.toLowerCase() === inst.toLowerCase() ? 'var(--branco)' : 'var(--texto-secundario)',
+                                }}
+                            >
+                                {inst}
+                            </button>
+                        ))}
+                    </div>
                     <input
                         id="layer-instrumento"
                         type="text"

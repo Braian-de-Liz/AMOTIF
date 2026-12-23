@@ -15,7 +15,8 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
     const [branches, setBranches] = useState<LayerBranch[]>([]);
     const [loading, setLoading] = useState(true);
     const [open, setOpen] = useState(false);
-    const [creating, setCreating] = useState(false);
+    const [showCreateForm, setShowCreateForm] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
     const [newBranchName, setNewBranchName] = useState('');
     const [baseVersionId, setBaseVersionId] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -36,13 +37,22 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setOpen(false);
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open]);
+
     const loadBranches = async () => {
         setLoading(true);
         try {
             const data = await fetchBranches(layerId);
             setBranches(data);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Erro ao carregar branches');
+            setError(err instanceof Error ? err.message : 'Erro ao carregar variações');
         } finally {
             setLoading(false);
         }
@@ -54,8 +64,9 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
             await switchBranch(layerId, branch.id);
             onSwitch?.();
             setOpen(false);
+            feedback.success(`Alternado para a variação "${branch.isMain ? 'Principal' : branch.nome}".`);
         } catch (err) {
-            feedback.error(err instanceof Error ? err.message : 'Erro ao trocar branch');
+            feedback.error(err instanceof Error ? err.message : 'Erro ao alternar variação');
         }
     };
 
@@ -63,18 +74,19 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
         e.preventDefault();
         if (!newBranchName.trim() || !baseVersionId) return;
 
-        setCreating(true);
+        setSubmitting(true);
         setError(null);
         try {
             await createBranch(layerId, newBranchName.trim(), baseVersionId);
             setNewBranchName('');
             setBaseVersionId('');
-            setOpen(false);
+            setShowCreateForm(false);
             await loadBranches();
+            feedback.success('Nova variação criada.');
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Erro ao criar branch');
+            setError(err instanceof Error ? err.message : 'Erro ao criar variação');
         } finally {
-            setCreating(false);
+            setSubmitting(false);
         }
     };
 
@@ -82,8 +94,8 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
         e.stopPropagation();
         if (branch.isMain) return;
         const ok = await feedback.confirm({
-            title: 'Excluir branch',
-            message: `Excluir a branch "${branch.nome}"?`,
+            title: 'Excluir variação',
+            message: `Excluir a variação "${branch.nome}"?`,
             confirmLabel: 'Excluir',
             danger: true,
         });
@@ -92,17 +104,22 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
         try {
             await deleteBranch(layerId, branch.id);
             await loadBranches();
+            feedback.info(`Variação "${branch.nome}" excluída.`);
         } catch (err) {
-            feedback.error(err instanceof Error ? err.message : 'Erro ao excluir branch');
+            feedback.error(err instanceof Error ? err.message : 'Erro ao excluir variação');
         }
     };
 
     const currentBranch = branches.find(b => b.headVersion.id === currentVersionId) || branches.find(b => b.isMain);
     const mainBranch = branches.find(b => b.isMain);
+    const displayBranchLabel = (b?: LayerBranch) => {
+        if (!b) return 'Principal';
+        return b.isMain && b.nome === 'main' ? 'Principal' : b.nome;
+    };
 
     if (loading) {
         return (
-            <div className="branch-selector-loading">
+            <div className="branch-selector-loading" title="Carregando variações">
                 <Loader2 size={16} className="spin" />
             </div>
         );
@@ -111,54 +128,73 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
     return (
         <div className="branch-selector" ref={dropdownRef}>
             <button
+                type="button"
                 className="branch-selector-trigger"
                 onClick={() => !disabled && setOpen(!open)}
                 disabled={disabled}
-                title={disabled ? 'Apenas o autor da camada ou dono do projeto pode gerenciar branches' : 'Gerenciar branches'}
+                aria-expanded={open}
+                title={disabled ? 'Apenas colaboradores podem alternar variações' : 'Alternar ou criar variações (takes alternativos)'}
             >
                 <GitBranch size={16} />
-                <span>{currentBranch?.nome || mainBranch?.nome || 'main'}</span>
+                <span>{displayBranchLabel(currentBranch || mainBranch)}</span>
                 <ChevronDown size={14} />
             </button>
 
             {open && (
                 <div className="branch-dropdown">
                     <div className="branch-dropdown-header">
-                        <strong>Branches</strong>
-                        <button className="btn-create-branch" onClick={(e) => { e.stopPropagation(); }}>
+                        <strong>Variações (Takes)</strong>
+                        <button
+                            type="button"
+                            className="btn-create-branch"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setError(null);
+                                setShowCreateForm(prev => {
+                                    const next = !prev;
+                                    if (next && !baseVersionId) {
+                                        const defaultBase = currentBranch?.headVersion.id || mainBranch?.headVersion.id || '';
+                                        setBaseVersionId(defaultBase);
+                                    }
+                                    return next;
+                                });
+                            }}
+                        >
                             <Plus size={14} /> Nova
                         </button>
                     </div>
 
-                    {creating && (
+                    {showCreateForm && (
                         <form onSubmit={handleCreate} className="branch-create-form">
                             <input
                                 type="text"
                                 value={newBranchName}
                                 onChange={(e) => setNewBranchName(e.target.value)}
-                                placeholder="Nome da branch (ex: experiment-arranjo)"
+                                placeholder="Nome (ex: solo-acustico, arranjo-2)"
                                 maxLength={50}
                                 autoFocus
                                 className="branch-name-input"
+                                aria-label="Nome da variação"
                             />
                             <select
                                 value={baseVersionId}
                                 onChange={(e) => setBaseVersionId(e.target.value)}
                                 className="branch-base-select"
+                                aria-label="Partir do take"
                                 required
                             >
-                                <option value="">Basear em versão...</option>
+                                <option value="">Partir do take...</option>
                                 {branches.flatMap(b => [
-                                    { id: b.headVersion.id, label: `${b.nome} (v${b.headVersion.versionNumber})` },
-                                    { id: b.baseVersion.id, label: `${b.nome} base (v${b.baseVersion.versionNumber})` }
+                                    { id: b.headVersion.id, label: `${displayBranchLabel(b)} (Take v${b.headVersion.versionNumber})` },
+                                    { id: b.baseVersion.id, label: `${displayBranchLabel(b)} inicial (Take v${b.baseVersion.versionNumber})` }
                                 ]).filter((v, i, arr) => arr.findIndex(x => x.id === v.id) === i).map(v => (
                                     <option key={v.id} value={v.id}>{v.label}</option>
                                 ))}
                             </select>
                             <div className="branch-create-actions">
-                                <button type="button" className="btn-cancel" onClick={() => { setCreating(false); setNewBranchName(''); setBaseVersionId(''); }}>Cancelar</button>
-                                <button type="submit" className="btn-confirm" disabled={creating || !newBranchName.trim() || !baseVersionId}>
-                                    {creating ? <Loader2 size={14} className="spin" /> : 'Criar'}
+                                <button type="button" className="btn-cancel" onClick={() => { setShowCreateForm(false); setNewBranchName(''); setBaseVersionId(''); }}>Cancelar</button>
+                                <button type="submit" className="btn-confirm" disabled={submitting || !newBranchName.trim() || !baseVersionId}>
+                                    {submitting ? <Loader2 size={14} className="spin" /> : 'Criar'}
                                 </button>
                             </div>
                         </form>
@@ -169,31 +205,34 @@ function BranchSelector({ layerId, currentVersionId, onSwitch, disabled }: Branc
                             <li key={branch.id} className={`branch-item ${branch.id === currentBranch?.id ? 'active' : ''} ${branch.isMain ? 'main' : ''}`}>
                                 <div className="branch-info">
                                     <span className={`branch-name ${branch.isMain ? 'main-badge' : ''}`}>
-                                        {branch.isMain && <span className="main-label">main</span>}
-                                        {branch.nome}
+                                        {branch.isMain && <span className="main-label">Principal</span>}
+                                        {branch.isMain && branch.nome === 'main' ? '' : branch.nome}
                                     </span>
                                     <span className="branch-versions">
-                                        head: v{branch.headVersion.versionNumber} • base: v{branch.baseVersion.versionNumber}
+                                        Atual: v{branch.headVersion.versionNumber} · Origem: v{branch.baseVersion.versionNumber}
                                     </span>
                                 </div>
                                 <div className="branch-actions">
                                     {!branch.isMain && (
                                         <button
+                                            type="button"
                                             className="btn-delete-branch"
                                             onClick={(e) => handleDelete(branch, e)}
-                                            title="Excluir branch"
+                                            title="Excluir variação"
+                                            aria-label={`Excluir variação ${branch.nome}`}
                                         >
                                             ✕
                                         </button>
                                     )}
                                 </div>
-                                {!branch.isMain && branch.headVersion.id !== currentVersionId && (
+                                {branch.headVersion.id !== currentVersionId && (
                                     <button
+                                        type="button"
                                         className="btn-switch-branch"
                                         onClick={() => handleSwitch(branch)}
                                         disabled={disabled}
                                     >
-                                        Trocar para esta
+                                        Ouvir / Usar esta
                                     </button>
                                 )}
                             </li>

@@ -29,19 +29,27 @@ export interface Notification {
   tipo: string
   lida: boolean
   mensagem: string
-  criado_em: string
-  actorId?: string
-  projetoId?: string
+  criado_em?: string
+  createdAt?: string
+  actorId?: string | null
+  projetoId?: string | null
+  origem?: {
+    nome_completo: string
+    avatar_url?: string | null
+  } | null
 }
 
 export interface Convite {
   id: string
   projetoId: string
-  email_destinatario: string
+  projetoTitulo?: string
+  email_destinatario?: string
   token_convite: string
   cargo: string
   papel?: PapelColaborador
+  remetenteId?: string
   remetenteNome?: string
+  mensagem?: string | null
   expira_em: string
 }
 

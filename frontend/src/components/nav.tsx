@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, User, Bookmark, Mail, LogOut, Mic } from 'lucide-react';
+import { Home, User, Bookmark, Mail, LogOut, PlusCircle } from 'lucide-react';
 import { Notificacoes } from './pull_notifications';
 import { useLogout } from '../hooks/useLogout';
 import '../styles/Navbar.css';
@@ -18,63 +18,59 @@ function Nav() {
     };
 
     return (
-        <nav className="nav-container">
-            <ul>
-                <li className="nav-brand-item">
-                    <Link to="/home" className="nav-brand">
-                        <img src="/assets/logo.fav.png" alt="AMOTIF" className="nav-brand-logo" />
-                        <span>AMOTIF</span>
-                    </Link>
-                </li>
+        <header className="nav-shell">
+            <nav className="nav-container" aria-label="Navegação principal">
+                <Link to="/home" className="nav-brand">
+                    <img src="/assets/logo.fav.png" alt="AMOTIF" className="nav-brand-logo" />
+                    <span>AMOTIF</span>
+                </Link>
 
-                <li className={isActive('/home') ? 'active' : ''}>
-                    <Link to="/home">
-                        <Home size={24} className="nav-icon" />
-                        <span>Home</span>
-                    </Link>
-                </li>
+                <ul className="nav-links">
+                    <li className={isActive('/home') ? 'active' : ''}>
+                        <Link to="/home">
+                            <Home size={22} className="nav-icon" />
+                            <span>Explorar</span>
+                        </Link>
+                    </li>
 
-                <li className={isActive('/novo-studio') ? 'active' : ''}>
-                    <Link to="/novo-studio">
-                        <Mic size={24} className="nav-icon" />
-                        <span>Novo Studio</span>
-                    </Link>
-                </li>
+                    <li className={`nav-create-item ${isActive('/novo-studio') ? 'active' : ''}`}>
+                        <Link to="/novo-studio">
+                            <PlusCircle size={22} className="nav-icon" />
+                            <span>Criar Projeto</span>
+                        </Link>
+                    </li>
 
-                <li className={isActive('/usuario') ? 'active' : ''}>
-                    <Link to="/usuario">
-                        <User size={24} className="nav-icon" />
-                        <span>Perfil</span>
-                    </Link>
-                </li>
+                    <li className={isActive('/usuario') ? 'active' : ''}>
+                        <Link to="/usuario">
+                            <User size={22} className="nav-icon" />
+                            <span>Perfil</span>
+                        </Link>
+                    </li>
 
-                <li className={isActive('/convites') ? 'active' : ''}>
-                    <Link to="/convites">
-                        <Mail size={24} className="nav-icon" />
-                        <span>Convites</span>
-                    </Link>
-                </li>
+                    <li className={isActive('/convites') ? 'active' : ''}>
+                        <Link to="/convites">
+                            <Mail size={22} className="nav-icon" />
+                            <span>Convites</span>
+                        </Link>
+                    </li>
 
-                <li className={isActive('/favoritos') ? 'active' : ''}>
-                    <Link to="/favoritos">
-                        <Bookmark size={24} className="nav-icon" />
-                        <span>Favoritos</span>
-                    </Link>
-                </li>
+                    <li className={isActive('/favoritos') ? 'active' : ''}>
+                        <Link to="/favoritos">
+                            <Bookmark size={22} className="nav-icon" />
+                            <span>Favoritos</span>
+                        </Link>
+                    </li>
+                </ul>
 
-                <li className="notifications-item">
+                <div className="nav-actions">
                     <Notificacoes />
-                </li>
-
-                <li className="nav-logout-item">
-                    <button onClick={handleLogout} className="nav-logout-btn" aria-label="Sair">
-                        <LogOut size={24} className="nav-icon" />
-                        <span>Sair</span>
+                    <button type="button" onClick={handleLogout} className="nav-logout-btn" aria-label="Sair" title="Sair da conta">
+                        <LogOut size={20} className="nav-icon" />
+                        <span className="nav-logout-label">Sair</span>
                     </button>
-                </li>
-
-            </ul>
-        </nav>
+                </div>
+            </nav>
+        </header>
     );
 }
 

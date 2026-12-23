@@ -57,7 +57,9 @@ function VersionDetailModal({ version, isOpen, onClose, layerId, onRollback, onR
     useEffect(() => {
         if (!isOpen || !version || !waveformRef.current || !version.audio_url) return;
 
+        const audioUrl = version.audio_url;
         let cancelled = false;
+        let instance: any = null;
 
         async function initWaveSurfer() {
             const { default: WaveSurferModule } = await import('wavesurfer.js');
@@ -65,9 +67,9 @@ function VersionDetailModal({ version, isOpen, onClose, layerId, onRollback, onR
 
             const ws = WaveSurferModule.create({
                 container: waveformRef.current,
-                waveColor: '#22c55e',
-                progressColor: '#1f2937',
-                cursorColor: '#fff',
+                waveColor: '#7a9f6a',
+                progressColor: '#1f2b1a',
+                cursorColor: '#8a6a14',
                 barWidth: 2,
                 barGap: 1,
                 barRadius: 3,
@@ -75,8 +77,9 @@ function VersionDetailModal({ version, isOpen, onClose, layerId, onRollback, onR
                 normalize: true,
                 backend: 'WebAudio',
             });
+            instance = ws;
 
-            ws.load(version.audio_url);
+            ws.load(audioUrl);
 
             ws.on('ready', () => {
                 if (!cancelled) {
@@ -105,11 +108,11 @@ function VersionDetailModal({ version, isOpen, onClose, layerId, onRollback, onR
 
         return () => {
             cancelled = true;
-            if (wavesurfer) {
-                wavesurfer.destroy();
+            if (instance) {
+                instance.destroy();
             }
         };
-    }, [isOpen, version?.audio_url, localVolume, isMuted]);
+    }, [isOpen, version?.audio_url]);
 
     useEffect(() => {
         if (wavesurfer) {

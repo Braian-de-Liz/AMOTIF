@@ -34,6 +34,7 @@ function renderApp(entry: InitialEntry) {
         <Routes>
           <Route path="/" element={<><Where /><Login /></>} />
           <Route path="/home" element={<div>HOME PAGE</div>} />
+          <Route path="/studio/:id" element={<ProtectedRoute><div>STUDIO PAGE</div></ProtectedRoute>} />
           <Route path="/convite/:token" element={<ProtectedRoute><div>CONVITE PAGE</div></ProtectedRoute>} />
           <Route path="*" element={<div>OUTRO</div>} />
         </Routes>
@@ -90,7 +91,13 @@ describe('Login: destino após autenticação', () => {
     expect(screen.getByText('CONVITE PAGE')).toBeInTheDocument()
   })
 
-  it.each(['/studio/1', '//evil.com', '/convite'])('destino %s cai em /home', from => {
+  it('usuário logado com state.from de rota interna válida (/studio/:id) vai para o estúdio', () => {
+    ctx.value.usuario = user
+    renderApp({ pathname: '/', state: { from: '/studio/1' } })
+    expect(screen.getByText('STUDIO PAGE')).toBeInTheDocument()
+  })
+
+  it.each(['//evil.com', 'https://evil.com', '/convite', '/desconhecido'])('destino inválido ou externo %s cai em /home', from => {
     ctx.value.usuario = user
     renderApp({ pathname: '/', state: { from } })
     expect(screen.getByText('HOME PAGE')).toBeInTheDocument()

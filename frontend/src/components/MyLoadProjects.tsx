@@ -1,7 +1,10 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApi } from '../hooks/useApi';
 import { useUserData } from '../contexts/UserDataContext';
-import { Headphones } from 'lucide-react';
+import { ProjectCard } from './project_Card';
+import { WaveArt } from './WaveArt';
+import { previewPlayer } from '../utility/previewPlayer';
 import type { Project } from '../types';
 import '../styles/Shared.css';
 
@@ -14,36 +17,33 @@ function MyProjectsList() {
         { immediate: !!usuarioId }
     );
 
+    useEffect(() => () => previewPlayer.stop(), []);
+
     if (loading) return <div className="loading-txt">Sintonizando sua estante musical...</div>;
     if (error) return <div className="error-msg">{error}</div>;
 
     const projetos = data?.projetos || [];
 
+    if (projetos.length === 0) {
+        return (
+            <div className="feed-empty" style={{ marginTop: '1.5rem' }}>
+                <WaveArt bars={36} />
+                <h3>Você ainda não tem projetos</h3>
+                <p>Grave uma ideia pelo microfone ou envie um áudio guia para começar a colaborar.</p>
+                <div className="feed-empty-actions">
+                    <button type="button" className="feed-cta-button" onClick={() => navigate('/novo-studio')}>
+                        Criar meu primeiro projeto
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     return (
-        <div className="card-container">
-            {projetos.length > 0 ? (
-                projetos.map(proj => (
-                    <article key={proj.id} className="card">
-                        <div className="card-header">
-                            <h3>{proj.titulo}</h3>
-                            <span className="badge-bpm">{proj.bpm} BPM</span>
-                        </div>
-                        <p className="card-desc">{proj.descricao || "Sem descrição disponível."}</p>
-                        <div className="card-footer">
-                            <small>Escala: {proj.escala || 'N/A'}</small>
-                            <button
-                                className="btn-small btn-studio"
-                                onClick={() => navigate(`/studio/${proj.id}`)}
-                            >
-                                <Headphones size={14} />
-                                Entrar
-                            </button>
-                        </div>
-                    </article>
-                ))
-            ) : (
-                <p className="empty-state">Você ainda não tem projetos. Que tal criar o primeiro?</p>
-            )}
+        <div className="feed-grid" style={{ marginTop: '1.5rem' }}>
+            {projetos.map(proj => (
+                <ProjectCard key={proj.id} proj={proj} />
+            ))}
         </div>
     );
 }

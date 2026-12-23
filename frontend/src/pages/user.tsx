@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { MyProjectsList } from '../components/MyLoadProjects';
-import { CreateProjectModal } from '../components/init_project';
-import { FollowersList, UserStats } from '../components/FollowersComponents';
+import { UserStats } from '../components/FollowersComponents';
 import { BioEditor } from '../components/BioEditor';
 import { InstrumentEditor } from '../components/InstrumentEditor';
 import { ChangePassword } from '../components/ChangePassword';
 import { DeleteAccountModal } from '../components/DeleteAccountModal';
+import { AvatarEditorModal } from '../components/AvatarEditorModal';
+import { Avatar } from '../components/Avatar';
 import { useUserData } from '../contexts/UserDataContext';
-import { Lock, Trash2, Mic, LogOut } from 'lucide-react';
+import { Lock, Trash2, PlusCircle, LogOut, Camera, ExternalLink } from 'lucide-react';
 import { useLogout } from '../hooks/useLogout';
 import '../styles/User.css';
 import { SEOHead } from '../components/SEOHead';
@@ -16,11 +17,10 @@ import { SEOHead } from '../components/SEOHead';
 function UserPage() {
     const navigate = useNavigate();
     const logout = useLogout();
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [refreshKey, setRefreshKey] = useState(0);
     const [showPasswordModal, setShowPasswordModal] = useState(false);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
-    const { usuario } = useUserData();
+    const [showAvatarModal, setShowAvatarModal] = useState(false);
+    const { usuario, updateUsuario } = useUserData();
 
     const nomeUsuario = usuario?.nome_completo || '';
     const usuarioId = usuario?.id || '';
@@ -29,59 +29,73 @@ function UserPage() {
         <div className="user-dashboard">
             <SEOHead
                 title="Minha Estante Musical"
-                description="Gerencie seus projetos, configure seu perfil e acompanhe seus seguidores na AMOTIF."
+                description="Gerencie seus projetos, configure seu perfil e acompanhe sua rede musical na AMOTIF."
                 url="/usuario"
             />
 
             <header className="user-header">
-                <h1>Minha Estante Musical</h1>
-                <p>Bem-vindo de volta, <strong>{nomeUsuario}</strong></p>
+                <div className="user-header-identity">
+                    <div className="user-avatar-edit-wrap">
+                        <Avatar src={usuario?.avatar_url} name={nomeUsuario} size={88} />
+                        <button
+                            type="button"
+                            className="user-avatar-edit-btn"
+                            onClick={() => setShowAvatarModal(true)}
+                            title="Alterar foto de perfil"
+                            aria-label="Alterar foto de perfil"
+                        >
+                            <Camera size={15} />
+                        </button>
+                    </div>
+
+                    <div className="user-header-text">
+                        <div className="user-header-title-row">
+                            <h1>Minha Estante Musical</h1>
+                            {usuarioId && (
+                                <Link to={`/usuario/${usuarioId}`} className="user-public-profile-link">
+                                    <ExternalLink size={14} /> Ver perfil público
+                                </Link>
+                            )}
+                        </div>
+                        <p>Olá, <strong>{nomeUsuario}</strong></p>
+                        <UserStats userId={usuarioId} />
+                    </div>
+                </div>
+
                 <BioEditor />
                 <InstrumentEditor />
-                <UserStats userId={usuarioId} />
-                <hr />
             </header>
-
-            <section className="followers-section-container">
-                <FollowersList userId={usuarioId} />
-            </section>
 
             <section className="my-projects-section">
                 <div className="section-header">
                     <h2>Meus Projetos</h2>
-                    <div style={{ display: 'flex', gap: '0.6rem' }}>
-                        <button
-                            className="btn-create-proj"
-                            onClick={() => navigate('/novo-studio')}
-                            style={{ background: 'transparent', color: 'var(--verde-musgo)', border: '1px solid rgba(92, 122, 68, 0.2)' }}
-                        >
-                            <Mic size={16} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                            Novo Studio
-                        </button>
-                        <button
-                            className="btn-create-proj"
-                            onClick={() => setIsModalOpen(true)}
-                        >
-                            + Novo Projeto
-                        </button>
-                    </div>
+                    <button
+                        type="button"
+                        className="btn-create-proj"
+                        onClick={() => navigate('/novo-studio')}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', justifyContent: 'center' }}
+                    >
+                        <PlusCircle size={17} />
+                        Criar Projeto
+                    </button>
                 </div>
 
-                <MyProjectsList key={refreshKey} />
+                <MyProjectsList />
             </section>
 
             <section className="account-settings-section">
                 <h2>Configurações da Conta</h2>
                 <div className="account-actions">
                     <button
+                        type="button"
                         className="btn-account-action"
                         onClick={() => setShowPasswordModal(true)}
                     >
                         <Lock size={18} />
                         Trocar Senha
                     </button>
-                    {/* No celular a barra de navegação não tem "Sair": a saída fica aqui. */}
                     <button
+                        type="button"
                         className="btn-account-action"
                         onClick={logout}
                     >
@@ -89,6 +103,7 @@ function UserPage() {
                         Sair da conta
                     </button>
                     <button
+                        type="button"
                         className="btn-account-action btn-danger-outline"
                         onClick={() => setShowDeleteModal(true)}
                     >
@@ -98,10 +113,13 @@ function UserPage() {
                 </div>
             </section>
 
-            <CreateProjectModal
-                isOpen={isModalOpen}
-                onClose={() => setIsModalOpen(false)}
-                onProjectCreated={() => setRefreshKey(old => old + 1)}
+            <AvatarEditorModal
+                isOpen={showAvatarModal}
+                onClose={() => setShowAvatarModal(false)}
+                userId={usuarioId}
+                userName={nomeUsuario}
+                currentAvatarUrl={usuario?.avatar_url}
+                onSaved={(url) => updateUsuario({ avatar_url: url })}
             />
 
             <ChangePassword
@@ -114,7 +132,7 @@ function UserPage() {
                 onClose={() => setShowDeleteModal(false)}
             />
         </div>
-    )
+    );
 }
 
 export { UserPage };

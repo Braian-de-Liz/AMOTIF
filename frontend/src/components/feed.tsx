@@ -1,12 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import { URL_API_TESTE } from "../utility/url_apis";
-import { SearchBar } from "./SearchBar";
+import { SearchBar, type SearchKind } from "./SearchBar";
 import { UserCard } from "./UserCard";
 import '../styles/Shared.css';
 import { ProjectCard } from './project_Card';
 import type { Project, User, SearchResults } from '../types';
 import { STATUS_PROJETO } from "../utility/papeis";
+import { GENEROS_OPCOES, INSTRUMENTOS_FEED } from "../utility/generos";
 import { WaveArt } from "./WaveArt";
 import { previewPlayer } from "../utility/previewPlayer";
 
@@ -16,28 +18,8 @@ interface UserWithFollowing extends User {
 
 const GENEROS_FEED = [
     { value: '', label: 'Todos os gêneros' },
-    { value: 'ROCK', label: 'Rock' },
-    { value: 'POP', label: 'Pop' },
-    { value: 'JAZZ', label: 'Jazz' },
-    { value: 'BLUES', label: 'Blues' },
-    { value: 'FORRO', label: 'Forró' },
-    { value: 'METAL', label: 'Metal' },
-    { value: 'HIP_HOP', label: 'Hip Hop' },
-    { value: 'ELECTRONIC', label: 'Eletrônica' },
-    { value: 'CLASSICAL', label: 'Clássica' },
-    { value: 'LO_FI', label: 'Lo-Fi' },
-    { value: 'INDIE', label: 'Indie' },
-    { value: 'SERTANEJO', label: 'Sertanejo' },
-    { value: 'SAMBA', label: 'Samba' },
-    { value: 'MPB', label: 'MPB' },
-    { value: 'COUNTRY', label: 'Country' },
-    { value: 'FUNK', label: 'Funk' },
-    { value: 'SOUNDTRACK', label: 'Trilha Sonora' },
-    { value: 'REGGAE', label: 'Reggae' },
+    ...GENEROS_OPCOES,
 ];
-
-// O filtro casa com a tag da camada sem diferenciar maiúsculas (backend: mode insensitive).
-const INSTRUMENTOS_FEED = ['Baixo', 'Guitarra', 'Violão', 'Bateria', 'Teclado', 'Vocal', 'Percussão', 'Sopros'];
 
 function FeedSkeleton() {
     return (
@@ -54,21 +36,47 @@ function FeedSkeleton() {
     );
 }
 
+function parseSearchType(raw: string | null): SearchKind {
+    return raw === 'instrumentos' || raw === 'nome' ? raw : 'projetos';
+}
+
 function Feed() {
+    const [searchParams, setSearchParams] = useSearchParams();
     const [projetos, setProjetos] = useState<Project[]>([]);
     const [nextCursor, setNextCursor] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadingMore, setLoadingMore] = useState(false);
     const [erro, setErro] = useState<string | null>(null);
-    const [filtroInstrumento, setFiltroInstrumento] = useState("");
-    const [filtroGenero, setFiltroGenero] = useState("");
-    const [filtroStatus, setFiltroStatus] = useState("");
+
+    const [filtroInstrumento, setFiltroInstrumento] = useState(() => searchParams.get('instrumento') ?? "");
+    const [filtroGenero, setFiltroGenero] = useState(() => searchParams.get('genero') ?? "");
+    const [filtroStatus, setFiltroStatus] = useState(() => searchParams.get('status') ?? "");
+    const [searchMeta, setSearchMeta] = useState<{ query: string; type: SearchKind }>(() => ({
+        query: searchParams.get('q') ?? '',
+        type: parseSearchType(searchParams.get('tipo')),
+    }));
     const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
 
     const abortControllerRef = useRef<AbortController | null>(null);
     const navigate = useNavigate();
 
     const filtrosAtivos = Boolean(filtroInstrumento || filtroGenero || filtroStatus);
+
+    // Mantém os filtros e a busca refletidos na URL (compartilhável e preservada ao voltar do Studio).
+    useEffect(() => {
+        const next = new URLSearchParams();
+        if (searchMeta.query) {
+            next.set('q', searchMeta.query);
+            if (searchMeta.type !== 'projetos') next.set('tipo', searchMeta.type);
+        }
+        if (filtroInstrumento) next.set('instrumento', filtroInstrumento);
+        if (filtroGenero) next.set('genero', filtroGenero);
+        if (filtroStatus) next.set('status', filtroStatus);
+
+        if (next.toString() !== searchParams.toString()) {
+            setSearchParams(next, { replace: true });
+        }
+    }, [filtroInstrumento, filtroGenero, filtroStatus, searchMeta, searchParams, setSearchParams]);
 
     /** Sem cursor recarrega do início; com cursor acrescenta a próxima página. */
     const carregarFeed = useCallback(async (cursor?: string) => {
@@ -137,8 +145,14 @@ function Feed() {
     // A prévia não continua tocando depois de sair do feed (ex.: ao entrar no Studio).
     useEffect(() => () => previewPlayer.stop(), []);
 
-    const handleSearchResults = (results: SearchResults | null) => {
+    const handleSearchResults = (results: SearchResults | null, meta?: { query: string; type: SearchKind }) => {
         setSearchResults(results);
+        if (meta) setSearchMeta(meta);
+    };
+
+    const voltarAoFeed = () => {
+        setSearchResults(null);
+        setSearchMeta(prev => ({ ...prev, query: '' }));
     };
 
     const handleUserClick = (userId: string) => {
@@ -153,17 +167,72 @@ function Feed() {
 
     return (
         <div className="feed-container">
-            <SearchBar onSearchResults={handleSearchResults} />
+            <SearchBar
+                initialQuery={searchMeta.query}
+                initialType={searchMeta.type}
+                genero={filtroGenero}
+                onSearchResults={handleSearchResults}
+            />
+
+            <header className="feed-header">
+                <h2 className="feed-title">Explorar Projetos</h2>
+
+                <div className="feed-filters">
+                    <select
+                        className="filter-select"
+                        aria-label="Instrumento que falta"
+                        value={filtroInstrumento}
+                        onChange={(e) => setFiltroInstrumento(e.target.value)}
+                    >
+                        <option value="">Todos os instrumentos</option>
+                        {INSTRUMENTOS_FEED.map(i => (
+                            <option key={i} value={i}>Precisando de {i}</option>
+                        ))}
+                    </select>
+
+                    <select
+                        className="filter-select"
+                        aria-label="Gênero"
+                        value={filtroGenero}
+                        onChange={(e) => setFiltroGenero(e.target.value)}
+                    >
+                        {GENEROS_FEED.map(g => (
+                            <option key={g.value} value={g.value}>{g.label}</option>
+                        ))}
+                    </select>
+
+                    <select
+                        className="filter-select"
+                        aria-label="Etapa do projeto"
+                        value={filtroStatus}
+                        onChange={(e) => setFiltroStatus(e.target.value)}
+                    >
+                        <option value="">Todas as etapas</option>
+                        {STATUS_PROJETO.map(s => (
+                            <option key={s.value} value={s.value}>{s.label}</option>
+                        ))}
+                    </select>
+
+                    {filtrosAtivos && (
+                        <button type="button" className="feed-clear-filters" onClick={limparFiltros}>
+                            Limpar filtros
+                        </button>
+                    )}
+                </div>
+            </header>
 
             {searchResults ? (
                 <div className="search-results">
-                    <div className="search-results-header">
+                    <div className="search-results-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                         <h3>
                             {searchResults.type === 'projetos'
                                 ? `Encontrados: ${searchResults.data.length} projeto(s)`
                                 : `Encontrados: ${searchResults.data.length} músico(s)`
                             }
                         </h3>
+                        <button type="button" className="btn-secondary-feed" onClick={voltarAoFeed} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 0.9rem' }}>
+                            <ArrowLeft size={15} /> Voltar ao feed
+                        </button>
                     </div>
 
                     {searchResults.type === 'projetos' ? (
@@ -174,7 +243,16 @@ function Feed() {
                                 ))}
                             </div>
                         ) : (
-                            <p className="empty-state">Nenhum projeto encontrado.</p>
+                            <div className="feed-empty">
+                                <WaveArt bars={32} />
+                                <h3>Nenhum projeto encontrado</h3>
+                                <p>Tente outro termo de busca ou volte para explorar todos os projetos.</p>
+                                <div className="feed-empty-actions">
+                                    <button type="button" className="btn-secondary-feed" onClick={voltarAoFeed}>
+                                        Voltar ao feed
+                                    </button>
+                                </div>
+                            </div>
                         )
                     ) : (
                         searchResults.data.length > 0 ? (
@@ -188,59 +266,21 @@ function Feed() {
                                 ))}
                             </div>
                         ) : (
-                            <p className="empty-state">Nenhum músico encontrado.</p>
+                            <div className="feed-empty">
+                                <WaveArt bars={32} />
+                                <h3>Nenhum músico encontrado</h3>
+                                <p>Experimente buscar por outro nome ou instrumento.</p>
+                                <div className="feed-empty-actions">
+                                    <button type="button" className="btn-secondary-feed" onClick={voltarAoFeed}>
+                                        Voltar ao feed
+                                    </button>
+                                </div>
+                            </div>
                         )
                     )}
                 </div>
             ) : (
                 <>
-                    <header className="feed-header">
-                        <h2 className="feed-title">Explorar Projetos</h2>
-
-                        <div className="feed-filters">
-                            <select
-                                className="filter-select"
-                                aria-label="Instrumento que falta"
-                                value={filtroInstrumento}
-                                onChange={(e) => setFiltroInstrumento(e.target.value)}
-                            >
-                                <option value="">Todos os instrumentos</option>
-                                {INSTRUMENTOS_FEED.map(i => (
-                                    <option key={i} value={i}>Precisando de {i}</option>
-                                ))}
-                            </select>
-
-                            <select
-                                className="filter-select"
-                                aria-label="Gênero"
-                                value={filtroGenero}
-                                onChange={(e) => setFiltroGenero(e.target.value)}
-                            >
-                                {GENEROS_FEED.map(g => (
-                                    <option key={g.value} value={g.value}>{g.label}</option>
-                                ))}
-                            </select>
-
-                            <select
-                                className="filter-select"
-                                aria-label="Etapa do projeto"
-                                value={filtroStatus}
-                                onChange={(e) => setFiltroStatus(e.target.value)}
-                            >
-                                <option value="">Todas as etapas</option>
-                                {STATUS_PROJETO.map(s => (
-                                    <option key={s.value} value={s.value}>{s.label}</option>
-                                ))}
-                            </select>
-
-                            {filtrosAtivos && (
-                                <button type="button" className="feed-clear-filters" onClick={limparFiltros}>
-                                    Limpar filtros
-                                </button>
-                            )}
-                        </div>
-                    </header>
-
                     {erro && (
                         <div className="error-msg feed-error" role="alert">
                             <span>{erro}</span>
@@ -310,4 +350,4 @@ function Feed() {
     );
 }
 
-export { Feed }
+export { Feed };
