@@ -2,6 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { List_invite_schema } from "../../schemas/colaboration/list_invite.js";
 import { verificar_dono_projeto } from "../../hooks/verificar_dono_projeto.js";
+import { and, desc, eq, lt } from "drizzle-orm";
+import { convite } from "../../db/schema.js";
+import { lerCursorData, lerLimite, paginar } from "../../lib/paginacao.js";
 
 const list_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,32 +14,26 @@ const list_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.get("/colaboration/:id/invite", List_invite_schema, async (request, reply) => {
 
         const { id } = request.params;
-        const { cursor, limit: rawLimit } = request.query as { cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorData(request.query.cursor);
 
-        const Check_invites = await Fastify.prisma.convite.findMany({
-            where: {
-                projetoId: id,
-                ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {})
-            },
-            orderBy: { createdAt: 'desc' },
-            take: limit + 1,
-            select: {
-                id: true,
-                projetoId: true,
-                cargo: true,
-                email_destinatario: true,
-                mensagem: true,
-                expira_em: true,
-                createdAt: true
-            }
-        });
+        const Check_invites = await Fastify.db.select({
+            id: convite.id,
+            projetoId: convite.projetoId,
+            cargo: convite.cargo,
+            email_destinatario: convite.email_destinatario,
+            mensagem: convite.mensagem,
+            expira_em: convite.expira_em,
+            createdAt: convite.createdAt
+        })
+            .from(convite)
+            .where(and(eq(convite.projetoId, id), cursor && lt(convite.createdAt, cursor)))
+            .orderBy(desc(convite.createdAt))
+            .limit(limit + 1);
 
-        const hasMore = Check_invites.length > limit;
-        const items = hasMore ? Check_invites.slice(0, limit) : Check_invites;
-        const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
+        const { itens, nextCursor } = paginar(Check_invites, limit, (linha) => linha.createdAt.toISOString());
 
-        const convites = items.map(c => ({
+        const convites = itens.map(c => ({
             id: c.id,
             projetoId: c.projetoId,
             cargo: c.cargo,

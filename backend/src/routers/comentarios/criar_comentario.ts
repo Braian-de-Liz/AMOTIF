@@ -2,7 +2,11 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { criar_comentario_schema } from "../../schemas/comentarios/comentarios.schema.js";
 import { contextoDaCamada, pode } from "../../lib/permissoes.js";
-import { SELECT_COMENTARIO, serializarComentario } from "./comum.js";
+import { selecionarComentarios, serializarComentario } from "./comum.js";
+import { eq } from "drizzle-orm";
+import { primeiroOu404 } from "../../db/consultas.js";
+import { comentario, notification } from "../../db/schema.js";
+import { resumoDoErro } from "../../lib/erros.js";
 
 function formatarTempo(segundos: number) {
     const total = Math.floor(segundos);
@@ -31,38 +35,38 @@ const criar_comentario: FastifyPluginAsyncTypebox = async (Fastify) => {
             return reply.status(403).send({ status: "erro", mensagem: "Ação negada: apenas participantes do projeto podem comentar." });
         }
 
-        const comentario = await Fastify.prisma.comentario.create({
-            data: {
-                camadaId: id,
-                autorId: userId,
-                segundos,
-                texto,
-                versaoNumero: ctx.camada.currentVersion?.versionNumber ?? null
-            },
-            select: SELECT_COMENTARIO
-        });
+        const criado = await primeiroOu404(
+            Fastify.db.insert(comentario)
+                .values({
+                    camadaId: id,
+                    autorId: userId,
+                    segundos,
+                    texto,
+                    versaoNumero: ctx.camada.versaoAtual
+                })
+                .returning({ id: comentario.id })
+        );
+        const novo = await primeiroOu404(selecionarComentarios(Fastify.db, eq(comentario.id, criado.id)));
 
         // Avisa o autor da camada, a não ser que ele mesmo tenha comentado.
         if (ctx.camada.userId !== userId) {
             try {
-                await Fastify.prisma.notification.create({
-                    data: {
-                        userId: ctx.camada.userId,
-                        actorId: userId,
-                        projetoId: ctx.camada.projeto.id,
-                        tipo: "NEW_COMMENT",
-                        mensagem: `${request.user.nome} comentou em ${formatarTempo(segundos)} da sua camada "${ctx.camada.nome_trilha}".`
-                    }
+                await Fastify.db.insert(notification).values({
+                    userId: ctx.camada.userId,
+                    actorId: userId,
+                    projetoId: ctx.camada.projeto.id,
+                    tipo: "NEW_COMMENT",
+                    mensagem: `${request.user.nome} comentou em ${formatarTempo(segundos)} da sua camada "${ctx.camada.nome_trilha}".`
                 });
             } catch (err) {
-                Fastify.log.error("Falha ao gerar notificação de comentário: " + err);
+                Fastify.log.error("Falha ao gerar notificação de comentário: " + resumoDoErro(err));
             }
         }
 
         return reply.status(201).send({
             status: "sucesso",
             mensagem: "Comentário adicionado.",
-            comentario: serializarComentario(comentario)
+            comentario: serializarComentario(novo)
         });
     });
 };

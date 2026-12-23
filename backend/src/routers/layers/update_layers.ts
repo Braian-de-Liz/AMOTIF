@@ -4,6 +4,9 @@ import { verificar_autor_ou_dono_layer } from "../../hooks/verificar_dono_layer.
 import { update_layer_schema } from "../../schemas/layers/update_layer.schema.js";
 import { createNewVersion } from "../../services/versionService.js";
 import { isOwnedAudioUrl, normalizeAudioUrl } from "../../lib/storage_path.js";
+import { eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { camada } from "../../db/schema.js";
 
 const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -17,19 +20,7 @@ const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
         const audio_url = normalizeAudioUrl(request.body.audio_url);
         const userId = request.user.id;
 
-        const camadaAtual = await Fastify.prisma.camada.findUnique({
-            where: { id },
-            select: {
-                audio_url: true,
-                nome_trilha: true,
-                instrumento_tag: true,
-                delay_offset: true,
-                volume_padrao: true,
-                bpm_original: true,
-                transposicao_semitons: true,
-                esta_aprovada: true
-            }
-        });
+        const camadaAtual = await primeiro(Fastify.db.select().from(camada).where(eq(camada.id, id)));
 
         if (!camadaAtual) {
             return reply.status(404).send({
@@ -51,8 +42,8 @@ const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
         const novo = {
             delay_offset: delay_offset ?? camadaAtual.delay_offset,
             volume_padrao: volume_padrao ?? camadaAtual.volume_padrao,
-            bpm_original: bpm_original === undefined ? (camadaAtual.bpm_original ?? null) : bpm_original,
-            transposicao_semitons: transposicao_semitons ?? camadaAtual.transposicao_semitons ?? 0
+            bpm_original: bpm_original === undefined ? camadaAtual.bpm_original : bpm_original,
+            transposicao_semitons: transposicao_semitons ?? camadaAtual.transposicao_semitons
         };
 
         const dadosMudaram =
@@ -61,11 +52,11 @@ const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
             camadaAtual.instrumento_tag !== instrumento_tag ||
             camadaAtual.delay_offset !== novo.delay_offset ||
             camadaAtual.volume_padrao !== novo.volume_padrao ||
-            (camadaAtual.bpm_original ?? null) !== novo.bpm_original ||
-            (camadaAtual.transposicao_semitons ?? 0) !== novo.transposicao_semitons;
+            camadaAtual.bpm_original !== novo.bpm_original ||
+            camadaAtual.transposicao_semitons !== novo.transposicao_semitons;
 
         // Versão e atualização da camada são gravadas juntas: ou as duas, ou nenhuma.
-        await Fastify.prisma.$transaction(async (tx) => {
+        await Fastify.db.transaction(async (tx) => {
             if (dadosMudaram) {
                 await createNewVersion(tx, id, userId, {
                     audio_url,
@@ -75,9 +66,8 @@ const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
                 }, mensagem || `Atualização manual`, tag);
             }
 
-            await tx.camada.update({
-                where: { id },
-                data: {
+            await tx.update(camada)
+                .set({
                     nome_trilha,
                     audio_url,
                     instrumento_tag,
@@ -85,8 +75,8 @@ const update_layer: FastifyPluginAsyncTypebox = async (Fastify) => {
                     // Trocar o áudio de uma camada aprovada exige nova aprovação do dono do projeto.
                     // Mudar só BPM/tom não altera o arquivo, então a aprovação é mantida.
                     ...(audioMudou && camadaAtual.esta_aprovada ? { esta_aprovada: false } : {})
-                }
-            });
+                })
+                .where(eq(camada.id, id));
         });
 
         return reply.status(200).send({

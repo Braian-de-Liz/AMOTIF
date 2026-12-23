@@ -3,36 +3,24 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { follow_user } from "../src/routers/follows/follow_user.js";
 import { Unfollow_route } from "../src/routers/follows/unfollow_user.js";
 import { list_followers } from "../src/routers/follows/list_followers.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma = {
-  follows: {
-    findUnique: async () => null,
-    findMany: async () => [],
-    count: async () => 0,
-    create: async (data: any) => ({ ...data.data }),
-    delete: async () => ({}),
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(follow_user, { prefix: "/api" });

@@ -1,27 +1,27 @@
 // Formato único de comentário devolvido pelas rotas de comentários.
-const SELECT_COMENTARIO = {
-    id: true,
-    camadaId: true,
-    segundos: true,
-    texto: true,
-    versaoNumero: true,
-    resolvido: true,
-    createdAt: true,
-    updatedAt: true,
-    autor: { select: { id: true, nome_completo: true, avatar_url: true } }
-} as const;
+import { eq, type SQL } from "drizzle-orm";
+import { autorResumo } from "../../db/consultas.js";
+import { comentario, user } from "../../db/schema.js";
+import type { Db } from "../../lib/db.js";
 
-interface ComentarioRow {
-    id: string;
-    camadaId: string;
-    segundos: number;
-    texto: string;
-    versaoNumero: number | null;
-    resolvido: boolean;
-    createdAt: Date;
-    updatedAt: Date;
-    autor: { id: string; nome_completo: string; avatar_url: string | null };
+function selecionarComentarios(db: Db, condicao: SQL) {
+    return db.select({
+        id: comentario.id,
+        camadaId: comentario.camadaId,
+        segundos: comentario.segundos,
+        texto: comentario.texto,
+        versaoNumero: comentario.versaoNumero,
+        resolvido: comentario.resolvido,
+        createdAt: comentario.createdAt,
+        updatedAt: comentario.updatedAt,
+        autor: autorResumo
+    })
+        .from(comentario)
+        .innerJoin(user, eq(user.id, comentario.autorId))
+        .where(condicao);
 }
+
+type ComentarioRow = Awaited<ReturnType<typeof selecionarComentarios>>[number];
 
 function serializarComentario(c: ComentarioRow) {
     return {
@@ -31,4 +31,4 @@ function serializarComentario(c: ComentarioRow) {
     };
 }
 
-export { SELECT_COMENTARIO, serializarComentario };
+export { selecionarComentarios, serializarComentario };

@@ -6,8 +6,8 @@ const recupere_senha_schema = {
         tags: ['usuario'],
         description: 'Recupera/redefine a senha do usuário',
         body: Type.Object({
-            senha: Type.String({ minLength: 8 }),
-            nova_senha: Type.String({ minLength: 8 })
+            senha: Type.String({ minLength: 8, maxLength: 128 }),
+            nova_senha: Type.String({ minLength: 8, maxLength: 87 })
         }),
         response: {
             200: Type.Object({

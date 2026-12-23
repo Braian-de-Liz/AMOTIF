@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { get_user_with_counts_schema } from "../../schemas/user_schema/get_user_with_counts_schema.js";
+import { eq } from "drizzle-orm";
+import { instrumentosDoUsuario, primeiro, seguidoPor, totalSeguidores, totalSeguindo } from "../../db/consultas.js";
+import { user } from "../../db/schema.js";
 
 const Get_user_with_counts: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,28 +13,22 @@ const Get_user_with_counts: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id } = request.params;
         const usuarioLogadoId = request.user.id;
 
-        const check_user = await Fastify.prisma.user.findUnique({
-            where: { id },
-            select: {
-                id: true,
-                nome_completo: true,
-                email: true,
-                bio: true,
-                instrumentos: true,
-                avatar_url: true,
-                createdAt: true,
-                _count: {
-                    select: {
-                        seguidores: true,
-                        seguindo: true
-                    }
-                },
-                seguindo: {
-                    where: { followerId: usuarioLogadoId },
-                    select: { followingId: true }
-                }
-            }
-        });
+        const check_user = await primeiro(
+            Fastify.db.select({
+                id: user.id,
+                nome_completo: user.nome_completo,
+                email: user.email,
+                bio: user.bio,
+                instrumentos: instrumentosDoUsuario,
+                avatar_url: user.avatar_url,
+                createdAt: user.createdAt,
+                _count: { seguidores: totalSeguidores, seguindo: totalSeguindo },
+                // Ninguém segue a si mesmo, então no próprio perfil é sempre false.
+                isFollowing: seguidoPor(usuarioLogadoId)
+            })
+                .from(user)
+                .where(eq(user.id, id))
+        );
 
         if (!check_user) {
             Fastify.log.error("usuário não encontrado");
@@ -42,9 +39,7 @@ const Get_user_with_counts: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const isFollowing = usuarioLogadoId !== id ? (check_user.seguindo?.length ?? 0) > 0 : false;
-
-        const { seguindo: _, email, ...userData } = check_user;
+        const { email, ...userData } = check_user;
 
         return reply.status(200).send({
             status: 'sucesso',
@@ -52,9 +47,8 @@ const Get_user_with_counts: FastifyPluginAsyncTypebox = async (Fastify) => {
                 ...userData,
                 // E-mail é dado pessoal: só é retornado para o próprio usuário.
                 ...(usuarioLogadoId === id ? { email } : {}),
-                createdAt: check_user.createdAt.toISOString(),
-                isFollowing
-            } as any
+                createdAt: check_user.createdAt.toISOString()
+            }
         });
 
     });

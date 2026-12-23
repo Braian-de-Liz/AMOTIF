@@ -1,27 +1,23 @@
 /**
- * Script de backfill/re-criptografia de CPF.
+ * Regrava os CPFs num formato único: só os 11 dígitos, IV aleatório e blind index (cpf_hash) calculado sobre os dígitos.
  *
- * O que faz, por usuário:
- *  1. Decifra o CPF armazenado (o decryptCPF lê o IV embutido no blob,
- *     então funciona tanto para o esquema antigo quanto para o novo).
- *  2. Re-criptografa com IV aleatório (encryptCPF novo).
- *  3. Calcula o blind index (hashCPF) e grava em cpf_hash.
- *
- * É idempotente: rodar mais de uma vez não corrompe dados.
+ * Contas antigas indexaram o CPF como foi digitado, então "123.456.789-09" e "12345678909" geravam hashes diferentes e
+ * permitiam duas contas para a mesma pessoa. Contas que já estão nessa situação são só listadas: decidir qual fica
+ * é trabalho humano. É idempotente.
  *
  * Uso:
- *   bun run scripts/reencrypt_cpf.ts            # aplica
- *   bun run scripts/reencrypt_cpf.ts --dry-run  # só relata
+ *   bun run cpf:reencrypt:dry   # só relata
+ *   bun run cpf:reencrypt       # aplica
  *
- * Migração de chave: CPFs antigos foram cifrados com a chave derivada de JWT_PASSWORD.
- * Rode com CPF_ENCRYPTION_KEY e CPF_INDEX_SECRET (novos) definidos e com o JWT_PASSWORD e
- * CPF_ENCRYPTION_SALT ORIGINAIS ainda no ambiente. O script lê com a chave nova e, se falhar,
- * com a antiga, e regrava tudo com a nova. Só depois disso troque/rotacione JWT_PASSWORD.
+ * Migração de chave: CPFs antigos foram cifrados com a chave derivada de JWT_PASSWORD. Rode com CPF_ENCRYPTION_KEY e
+ * CPF_INDEX_SECRET (novos) definidos e com o JWT_PASSWORD e CPF_ENCRYPTION_SALT ORIGINAIS ainda no ambiente.
+ * Só depois disso troque/rotacione JWT_PASSWORD.
  */
-import { PrismaClient } from '@prisma/client';
-import { encryptCPF, decryptCPF, decryptCPFLegacy, hashCPF, assertCpfConfig } from '../src/lib/cpf.js';
-
-assertCpfConfig();
+import { eq } from "drizzle-orm";
+import { user } from "../src/db/schema.js";
+import { assertCpfConfig, decryptCPF, decryptCPFLegacy, encryptCPF, hashCPF, normalizarCPF } from "../src/lib/cpf.js";
+import { conectarPeloAmbiente, type Db } from "../src/lib/db.js";
+import { resumoDoErro } from "../src/lib/erros.js";
 
 /** Tenta a chave nova; se falhar (GCM rejeita a tag), cai para a chave antiga derivada de JWT_PASSWORD. */
 function decifrar(cpf: string): string {
@@ -32,71 +28,70 @@ function decifrar(cpf: string): string {
     }
 }
 
-const prisma = new PrismaClient();
-const DRY_RUN = process.argv.includes('--dry-run');
+async function regravarCpfs(db: Db, { aplicar }: { aplicar: boolean }) {
+    const contas = await db.select({ id: user.id, cpf: user.cpf, cpf_hash: user.cpf_hash }).from(user);
+    const porHash = new Map<string, { id: string; cpf: string; hashAtual: string | null }[]>();
+    const resultado = { total: contas.length, regravados: 0, jaOk: 0, duplicados: [] as string[][], falhas: [] as string[] };
 
-async function main() {
-    const users = await prisma.user.findMany({
-        select: { id: true, cpf: true, cpf_hash: true }
-    });
-
-    console.log(`Encontrados ${users.length} usuário(s).${DRY_RUN ? ' (dry-run)' : ''}`);
-
-    let migrados = 0;
-    let jaOk = 0;
-    let falhas = 0;
-
-    for (const user of users) {
+    for (const conta of contas) {
         try {
-            const cpfPlano = decifrar(user.cpf);
-            const novoHash = hashCPF(cpfPlano);
-
-            // Já migrado: hash presente e correto. Ainda assim re-criptografamos
-            // apenas se o hash estiver ausente, para evitar reescrita desnecessária.
-            if (user.cpf_hash === novoHash) {
-                jaOk++;
-                continue;
-            }
-
-            const novoCpfCriptografado = encryptCPF(cpfPlano);
-
-            if (DRY_RUN) {
-                console.log(`[dry-run] usuário ${user.id}: geraria cpf_hash e re-criptografaria CPF.`);
-                migrados++;
-                continue;
-            }
-
-            await prisma.user.update({
-                where: { id: user.id },
-                data: {
-                    cpf: novoCpfCriptografado,
-                    cpf_hash: novoHash
-                }
-            });
-
-            migrados++;
-        } catch (err) {
-            falhas++;
-            console.error(`Falha ao processar usuário ${user.id}:`, (err as Error).message);
+            const cpf = normalizarCPF(decifrar(conta.cpf));
+            const hash = hashCPF(cpf);
+            porHash.set(hash, [...(porHash.get(hash) ?? []), { id: conta.id, cpf, hashAtual: conta.cpf_hash }]);
+        } catch {
+            resultado.falhas.push(conta.id);
         }
     }
 
-    console.log('---');
-    console.log(`Migrados:  ${migrados}`);
-    console.log(`Já OK:     ${jaOk}`);
-    console.log(`Falhas:    ${falhas}`);
+    for (const [hash, grupo] of porHash) {
+        if (grupo.length > 1) {
+            resultado.duplicados.push(grupo.map((c) => c.id));
+            continue;
+        }
+        const [conta] = grupo;
+        if (conta.hashAtual === hash) {
+            resultado.jaOk++;
+            continue;
+        }
+        if (aplicar) {
+            await db.update(user).set({ cpf: encryptCPF(conta.cpf), cpf_hash: hash }).where(eq(user.id, conta.id));
+        }
+        resultado.regravados++;
+    }
 
-    if (falhas > 0) {
-        console.error('\nHouve falhas. Verifique se JWT_PASSWORD/CPF_ENCRYPTION_SALT ainda são os usados no cadastro original.');
-        process.exitCode = 1;
+    return resultado;
+}
+
+async function main() {
+    assertCpfConfig();
+    const aplicar = !process.argv.includes("--dry-run");
+    const { db, encerrar } = conectarPeloAmbiente();
+
+    try {
+        const r = await regravarCpfs(db, { aplicar });
+
+        console.log(`Contas:     ${r.total}${aplicar ? "" : " (dry-run: nada foi gravado)"}`);
+        console.log(`Regravados: ${r.regravados}`);
+        console.log(`Já OK:      ${r.jaOk}`);
+        console.log(`Mesmo CPF em mais de uma conta: ${r.duplicados.length}`);
+        for (const ids of r.duplicados) console.log(`  - ${ids.join(", ")}`);
+        console.log(`Falhas:     ${r.falhas.length}`);
+        for (const id of r.falhas) console.log(`  - ${id}`);
+
+        if (r.falhas.length > 0) {
+            console.error("\nConfira se JWT_PASSWORD/CPF_ENCRYPTION_SALT ainda são os usados no cadastro original.");
+            process.exitCode = 1;
+        }
+    } finally {
+        await encerrar();
     }
 }
 
-main()
-    .catch((e) => {
-        console.error(e);
+if (import.meta.main) {
+    main().catch((err) => {
+        console.error("Erro:", resumoDoErro(err));
         process.exit(1);
-    })
-    .finally(async () => {
-        await prisma.$disconnect();
     });
+}
+
+export { regravarCpfs };

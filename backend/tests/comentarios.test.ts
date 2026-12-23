@@ -3,8 +3,9 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test"
 import Fastify from "fastify";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
+import { eq } from "drizzle-orm";
+import * as t from "../src/db/schema.js";
+import { bancoPlugin, criarCamada, criarColaborador, criarProjeto, criarUsuario, db, limparBanco } from "./helpers/banco.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
 
 import { listar_comentarios } from "../src/routers/comentarios/listar_comentarios.js";
@@ -20,66 +21,22 @@ const PROJETO = "11111111-1111-4111-8111-111111111111";
 const CAMADA = "33333333-3333-4333-8333-333333333333";
 const COMENTARIO = "77777777-7777-4777-8777-777777777777";
 
-// ---------- estado do mock ----------
-let colabPapel: string;
-let camadaApagada: boolean;
-let comentarios: any[];
-let notificacoes: any[];
-
-const autores: Record<string, { id: string; nome_completo: string; avatar_url: null }> = Object.fromEntries(
-    [DONO, AUTOR_CAMADA, COLAB, ESTRANHO].map((id) => [id, { id, nome_completo: `User ${id.slice(0, 4)}`, avatar_url: null }])
-);
-
-function resetState() {
-    colabPapel = "MUSICO";
-    camadaApagada = false;
-    notificacoes = [];
-    comentarios = [{
-        id: COMENTARIO, camadaId: CAMADA, autorId: COLAB, segundos: 12.5, texto: "baixo atravessa aqui",
-        versaoNumero: 1, resolvido: false, createdAt: new Date(), updatedAt: new Date(),
-    }];
+async function resetState() {
+    await limparBanco();
+    for (const id of [DONO, AUTOR_CAMADA, COLAB, ESTRANHO]) await criarUsuario({ id });
+    await criarProjeto(DONO, { id: PROJETO, titulo: "Samba" });
+    await criarColaborador(PROJETO, AUTOR_CAMADA);
+    await criarColaborador(PROJETO, COLAB);
+    await criarCamada(PROJETO, AUTOR_CAMADA, { id: CAMADA }, [{}, {}]);
+    await db.insert(t.comentario).values({
+        id: COMENTARIO, camadaId: CAMADA, autorId: COLAB, segundos: 12.5, texto: "baixo atravessa aqui", versaoNumero: 1,
+    });
 }
 
-const comAutor = (c: any) => ({ ...c, autor: autores[c.autorId] });
-
-const mockPrisma: any = {
-    camada: {
-        findUnique: async ({ where }: any) => where.id !== CAMADA ? null : {
-            id: CAMADA, userId: AUTOR_CAMADA, deletedAt: camadaApagada ? new Date() : null, nome_trilha: "Baixo",
-            currentVersion: { versionNumber: 2 },
-            projeto: { id: PROJETO, userId: DONO, titulo: "Samba", deletedAt: null },
-        },
-    },
-    colaborador: {
-        findUnique: async ({ where }: any) => {
-            const k = where.userId_projetoId;
-            if (k?.projetoId !== PROJETO) return null;
-            if (k.userId === COLAB) return { papel: colabPapel };
-            if (k.userId === AUTOR_CAMADA) return { papel: "MUSICO" };
-            return null;
-        },
-    },
-    comentario: {
-        findMany: async () => [...comentarios].sort((a, b) => a.segundos - b.segundos).map(comAutor),
-        findUnique: async ({ where }: any) => comentarios.find((c) => c.id === where.id) ?? null,
-        create: async ({ data }: any) => {
-            const c = { id: "88888888-8888-4888-8888-888888888888", resolvido: false, createdAt: new Date(), updatedAt: new Date(), ...data };
-            comentarios.push(c);
-            return comAutor(c);
-        },
-        update: async ({ where, data }: any) => {
-            const c = comentarios.find((x) => x.id === where.id);
-            Object.assign(c, data, { updatedAt: new Date() });
-            return comAutor(c);
-        },
-        delete: async ({ where }: any) => { comentarios = comentarios.filter((c) => c.id !== where.id); return {}; },
-    },
-    notification: { create: async ({ data }: any) => { notificacoes.push(data); return {}; } },
-};
-
-const infraMock = fp(async (fastify: FastifyInstance) => {
-    fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-});
+const mudarPapelColab = (papel: "PRODUTOR" | "MUSICO" | "OUVINTE") =>
+    db.update(t.colaborador).set({ papel }).where(eq(t.colaborador.userId, COLAB));
+const lerComentarios = () => db.select().from(t.comentario);
+const lerNotificacoes = () => db.select().from(t.notification);
 
 let app: FastifyInstance;
 let baseUrl: string;
@@ -98,7 +55,7 @@ async function http(opts: { method: string; url: string; who: string; payload?: 
 beforeAll(async () => {
     app = Fastify();
     app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing" });
-    app.register(infraMock);
+    app.register(bancoPlugin);
     app.setErrorHandler(globalErrorHandler);
     for (const plugin of [listar_comentarios, criar_comentario, atualizar_comentario, deletar_comentario]) {
         app.register(plugin as any, { prefix: "/api" });
@@ -127,7 +84,7 @@ describe("Comentários - listar", () => {
     });
 
     it("ouvinte também vê", async () => {
-        colabPapel = "OUVINTE";
+        await mudarPapelColab("OUVINTE");
         expect((await listar(COLAB)).statusCode).toBe(200);
     });
 
@@ -136,14 +93,14 @@ describe("Comentários - listar", () => {
     });
 
     it("camada apagada → 404", async () => {
-        camadaApagada = true;
+        await db.update(t.camada).set({ deletedAt: new Date() });
         expect((await listar(DONO)).statusCode).toBe(404);
     });
 });
 
 describe("Comentários - criar", () => {
     it("ouvinte comenta; texto é aparado e a versão atual é registrada", async () => {
-        colabPapel = "OUVINTE";
+        await mudarPapelColab("OUVINTE");
         const res = await criar(COLAB);
         expect(res.statusCode).toBe(201);
         expect(res.json().comentario).toMatchObject({ segundos: 42.3, texto: "entra meio atrasado", versaoNumero: 2 });
@@ -151,6 +108,7 @@ describe("Comentários - criar", () => {
 
     it("notifica o autor da camada com o instante formatado", async () => {
         await criar(DONO);
+        const notificacoes = await lerNotificacoes();
         expect(notificacoes).toHaveLength(1);
         expect(notificacoes[0]).toMatchObject({ userId: AUTOR_CAMADA, actorId: DONO, tipo: "NEW_COMMENT", projetoId: PROJETO });
         expect(notificacoes[0].mensagem).toContain("0:42");
@@ -158,13 +116,13 @@ describe("Comentários - criar", () => {
 
     it("autor da camada comentando a própria camada não gera notificação", async () => {
         await criar(AUTOR_CAMADA);
-        expect(notificacoes).toHaveLength(0);
+        expect(await lerNotificacoes()).toHaveLength(0);
     });
 
     it("usuário de fora → 403 e nada é gravado", async () => {
         const res = await criar(ESTRANHO);
         expect(res.statusCode).toBe(403);
-        expect(comentarios).toHaveLength(1);
+        expect(await lerComentarios()).toHaveLength(1);
     });
 
     it("texto só com espaços → 400", async () => {
@@ -186,7 +144,7 @@ describe("Comentários - editar e resolver", () => {
 
     it("outra pessoa não edita o texto, nem o dono → 403", async () => {
         expect((await atualizar(DONO, { texto: "não" })).statusCode).toBe(403);
-        expect(comentarios[0].texto).toBe("baixo atravessa aqui");
+        expect((await lerComentarios())[0].texto).toBe("baixo atravessa aqui");
     });
 
     it("autor da camada, dono e produtor resolvem", async () => {
@@ -198,20 +156,20 @@ describe("Comentários - editar e resolver", () => {
     });
 
     it("músico que não escreveu nem é autor da camada não resolve → 403", async () => {
-        comentarios[0].autorId = DONO;
-        colabPapel = "MUSICO";
+        await db.update(t.comentario).set({ autorId: DONO });
+        await mudarPapelColab("MUSICO");
         expect((await atualizar(COLAB, { resolvido: true })).statusCode).toBe(403);
     });
 
     it("produtor resolve comentário de outra pessoa", async () => {
-        comentarios[0].autorId = DONO;
-        colabPapel = "PRODUTOR";
+        await db.update(t.comentario).set({ autorId: DONO });
+        await mudarPapelColab("PRODUTOR");
         expect((await atualizar(COLAB, { resolvido: true })).statusCode).toBe(200);
     });
 
     it("corpo vazio → 400; comentário inexistente → 404", async () => {
         expect((await atualizar(COLAB, {})).statusCode).toBe(400);
-        comentarios = [];
+        await db.delete(t.comentario);
         expect((await atualizar(COLAB, { resolvido: true })).statusCode).toBe(404);
     });
 
@@ -223,7 +181,7 @@ describe("Comentários - editar e resolver", () => {
 describe("Comentários - apagar", () => {
     it("autor do comentário apaga", async () => {
         expect((await apagar(COLAB)).statusCode).toBe(200);
-        expect(comentarios).toHaveLength(0);
+        expect(await lerComentarios()).toHaveLength(0);
     });
 
     it("dono do projeto apaga comentário de outra pessoa", async () => {
@@ -232,6 +190,6 @@ describe("Comentários - apagar", () => {
 
     it("autor da camada não apaga comentário alheio → 403", async () => {
         expect((await apagar(AUTOR_CAMADA)).statusCode).toBe(403);
-        expect(comentarios).toHaveLength(1);
+        expect(await lerComentarios()).toHaveLength(1);
     });
 });

@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { schema_colaboretors } from "../../schemas/colaboration/colaboretors_schema.js";
+import { eq } from "drizzle-orm";
+import { instrumentosDoUsuario, primeiro } from "../../db/consultas.js";
+import { colaborador, projeto, user } from "../../db/schema.js";
 
 const colaborators: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,32 +13,14 @@ const colaborators: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id } = request.params;
         const usuarioLogadoId = request.user.id;
 
-        const cooll = await Fastify.prisma.projeto.findUnique({
-            where: { id },
-            select: {
-                userId: true,
-                deletedAt: true,
-                colaboradores: {
-                    select: {
-                        cargo: true,
-                        papel: true,
-                        joinedAt: true,
-                        usuario: {
-                            select: {
-                                id: true,
-                                nome_completo: true,
-                                avatar_url: true,
-                                instrumentos: true,
-                                email: true
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ userId: projeto.userId, deletedAt: projeto.deletedAt })
+                .from(projeto)
+                .where(eq(projeto.id, id))
+        );
 
 
-        if (!cooll || cooll.deletedAt) {
+        if (!alvo || alvo.deletedAt) {
             Fastify.log.warn("Projeto não encontrado");
 
             return reply.status(404).send({
@@ -45,9 +30,26 @@ const colaborators: FastifyPluginAsyncTypebox = async (Fastify) => {
         }
 
         // E-mails dos colaboradores só são expostos ao dono do projeto.
-        const eDono = cooll.userId === usuarioLogadoId;
+        const eDono = alvo.userId === usuarioLogadoId;
 
-        const colaboradores = cooll.colaboradores.map(c => ({
+        const participantes = await Fastify.db.select({
+            cargo: colaborador.cargo,
+            papel: colaborador.papel,
+            joinedAt: colaborador.joinedAt,
+            usuario: {
+                id: user.id,
+                nome_completo: user.nome_completo,
+                avatar_url: user.avatar_url,
+                instrumentos: instrumentosDoUsuario,
+                email: user.email
+            }
+        })
+            .from(colaborador)
+            .innerJoin(user, eq(user.id, colaborador.userId))
+            .where(eq(colaborador.projetoId, id))
+            .orderBy(colaborador.joinedAt);
+
+        const colaboradores = participantes.map(c => ({
             cargo: c.cargo,
             papel: c.papel,
             joinedAt: c.joinedAt.toISOString(),

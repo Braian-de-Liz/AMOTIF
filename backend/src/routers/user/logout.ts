@@ -1,6 +1,6 @@
 import { FastifyPluginAsyncTypebox, Type } from '@fastify/type-provider-typebox';
 import { deleteRefreshToken } from '../../services/refreshToken.js';
-import { secure_state, sameSite_state } from '../../lib/config.enviriment.js';
+import { fecharSessao } from '../../lib/sessao.js';
 
 const logout_user: FastifyPluginAsyncTypebox = async (Fastify) => {
 
@@ -16,22 +16,10 @@ const logout_user: FastifyPluginAsyncTypebox = async (Fastify) => {
         const refreshToken = request.cookies?.refresh_token;
 
         if (refreshToken) {
-            await deleteRefreshToken(Fastify, refreshToken);
+            await deleteRefreshToken(Fastify.db, refreshToken);
         }
 
-        reply.clearCookie('token', {
-            path: '/',
-            sameSite: sameSite_state,
-            secure: secure_state,
-            httpOnly: true
-        });
-
-        reply.clearCookie('refresh_token', {
-            path: '/',
-            sameSite: sameSite_state,
-            secure: secure_state,
-            httpOnly: true
-        });
+        fecharSessao(reply);
 
         return reply.status(200).send({
             status: "sucesso",

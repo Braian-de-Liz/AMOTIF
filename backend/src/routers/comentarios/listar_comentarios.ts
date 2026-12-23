@@ -2,7 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { listar_comentarios_schema } from "../../schemas/comentarios/comentarios.schema.js";
 import { contextoDaCamada, pode } from "../../lib/permissoes.js";
-import { SELECT_COMENTARIO, serializarComentario } from "./comum.js";
+import { selecionarComentarios, serializarComentario } from "./comum.js";
+import { asc, eq } from "drizzle-orm";
+import { comentario } from "../../db/schema.js";
 
 const listar_comentarios: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -20,11 +22,8 @@ const listar_comentarios: FastifyPluginAsyncTypebox = async (Fastify) => {
             return reply.status(403).send({ status: "erro", mensagem: "Ação negada: apenas participantes do projeto veem os comentários." });
         }
 
-        const comentarios = await Fastify.prisma.comentario.findMany({
-            where: { camadaId: id },
-            orderBy: [{ segundos: "asc" }, { createdAt: "asc" }],
-            select: SELECT_COMENTARIO
-        });
+        const comentarios = await selecionarComentarios(Fastify.db, eq(comentario.camadaId, id))
+            .orderBy(asc(comentario.segundos), asc(comentario.createdAt));
 
         return reply.status(200).send({
             status: "sucesso",

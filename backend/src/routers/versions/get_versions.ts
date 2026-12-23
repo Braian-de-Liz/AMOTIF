@@ -2,65 +2,49 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { audioSigner } from "../../lib/signed_urls.js";
 import { get_versions_schema, get_version_detail_schema } from "../../schemas/versions/get_versions_schema.js";
+import { and, desc, eq, getTableColumns, isNull, lt } from "drizzle-orm";
+import { autorResumo, primeiro } from "../../db/consultas.js";
+import { camada, layerVersion, projeto, user } from "../../db/schema.js";
+import { lerCursorNumero, lerLimite, paginar } from "../../lib/paginacao.js";
+
+const { autorId: _autorId, ...COLUNAS_VERSAO } = getTableColumns(layerVersion);
 
 const get_versions: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
 
     Fastify.get("/layer/:id/versions", get_versions_schema, async (request, reply) => {
         const { id } = request.params;
-        const { cursor, limit: rawLimit } = request.query as { cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorNumero(request.query.cursor);
 
-        const camada = await Fastify.prisma.camada.findUnique({
-            where: { id },
-            select: { id: true }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ id: camada.id })
+                .from(camada)
+                .innerJoin(projeto, eq(projeto.id, camada.projetoId))
+                .where(and(eq(camada.id, id), isNull(camada.deletedAt), isNull(projeto.deletedAt)))
+        );
 
-        if (!camada) {
+        if (!alvo) {
             return reply.status(404).send({
                 status: "erro",
                 mensagem: "Camada não encontrada"
             });
         }
 
-        const versoes = await Fastify.prisma.layerVersion.findMany({
-            where: {
-                camadaId: id,
-                ...(cursor ? { versionNumber: { lt: parseInt(cursor, 10) } } : {})
-            },
-            orderBy: { versionNumber: 'desc' },
-            take: limit + 1,
-            include: {
-                autor: {
-                    select: { id: true, nome_completo: true, avatar_url: true }
-                }
-            }
-        });
+        const versoes = await Fastify.db.select({ ...COLUNAS_VERSAO, autor: autorResumo })
+            .from(layerVersion)
+            .innerJoin(user, eq(user.id, layerVersion.autorId))
+            .where(and(eq(layerVersion.camadaId, id), cursor === undefined ? undefined : lt(layerVersion.versionNumber, cursor)))
+            .orderBy(desc(layerVersion.versionNumber))
+            .limit(limit + 1);
 
-        const hasMore = versoes.length > limit;
-        const items = hasMore ? versoes.slice(0, limit) : versoes;
-        const nextCursor = hasMore ? items[items.length - 1].versionNumber.toString() : null;
+        const { itens, nextCursor } = paginar(versoes, limit, (v) => String(v.versionNumber));
 
-        const sign = await audioSigner(Fastify.storage, items.map(v => v.audio_url));
+        const sign = await audioSigner(Fastify.storage, itens.map(v => v.audio_url));
 
         return reply.status(200).send({
             status: "sucesso",
-            versoes: items.map(v => ({
-                id: v.id,
-                camadaId: v.camadaId,
-                audio_url: sign(v.audio_url),
-                nome_trilha: v.nome_trilha,
-                instrumento_tag: v.instrumento_tag,
-                delay_offset: v.delay_offset,
-                volume_padrao: v.volume_padrao,
-                bpm_original: v.bpm_original,
-                transposicao_semitons: v.transposicao_semitons,
-                versionNumber: v.versionNumber,
-                mensagem: v.mensagem,
-                tag: v.tag,
-                createdAt: v.createdAt.toISOString(),
-                autor: v.autor
-            })),
+            versoes: itens.map(v => ({ ...v, audio_url: sign(v.audio_url), createdAt: v.createdAt.toISOString() })),
             nextCursor
         });
     });
@@ -68,14 +52,17 @@ const get_versions: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.get("/layer/:id/versions/:versionId", get_version_detail_schema, async (request, reply) => {
         const { id, versionId } = request.params;
 
-        const versao = await Fastify.prisma.layerVersion.findFirst({
-            where: { id: versionId, camadaId: id },
-            include: {
-                autor: {
-                    select: { id: true, nome_completo: true, avatar_url: true }
-                }
-            }
-        });
+        const versao = await primeiro(Fastify.db.select({ ...COLUNAS_VERSAO, autor: autorResumo })
+            .from(layerVersion)
+            .innerJoin(user, eq(user.id, layerVersion.autorId))
+            .innerJoin(camada, eq(camada.id, layerVersion.camadaId))
+            .innerJoin(projeto, eq(projeto.id, camada.projetoId))
+            .where(and(
+                eq(layerVersion.id, versionId),
+                eq(layerVersion.camadaId, id),
+                isNull(camada.deletedAt),
+                isNull(projeto.deletedAt)
+            )));
 
         if (!versao) {
             return reply.status(404).send({
@@ -88,22 +75,7 @@ const get_versions: FastifyPluginAsyncTypebox = async (Fastify) => {
 
         return reply.status(200).send({
             status: "sucesso",
-            versao: {
-                id: versao.id,
-                camadaId: versao.camadaId,
-                audio_url: sign(versao.audio_url),
-                nome_trilha: versao.nome_trilha,
-                instrumento_tag: versao.instrumento_tag,
-                delay_offset: versao.delay_offset,
-                volume_padrao: versao.volume_padrao,
-                bpm_original: versao.bpm_original,
-                transposicao_semitons: versao.transposicao_semitons,
-                versionNumber: versao.versionNumber,
-                mensagem: versao.mensagem,
-                tag: versao.tag,
-                createdAt: versao.createdAt.toISOString(),
-                autor: versao.autor
-            }
+            versao: { ...versao, audio_url: sign(versao.audio_url), createdAt: versao.createdAt.toISOString() }
         });
     });
 };

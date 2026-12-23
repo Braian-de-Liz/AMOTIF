@@ -3,30 +3,25 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { get_notifications } from "../src/routers/notification/get_notifications.js";
 import { read_all_notifications } from "../src/routers/notification/read_all.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { USUARIO, bancoPlugin, criarUsuario, db, limparBanco } from "./helpers/banco.js";
+import * as t from "../src/db/schema.js";
 
-const mockPrisma = {
-  notification: {
-    findMany: async () => [],
-    updateMany: async () => ({ count: 5 }),
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: USUARIO, email: "test@example.com" });
+  for (const mensagem of ["um", "dois"]) {
+    await db.insert(t.notification).values({ userId: USUARIO, tipo: "NEW_LIKE", mensagem });
+  }
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(get_notifications, { prefix: "/api" });
@@ -43,7 +38,7 @@ describe("Notifications Routes - GET /api/notifications", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -72,7 +67,7 @@ describe("Notifications Routes - GET /api/notifications", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body).toHaveProperty("status", "sucesso");
-    expect(body).toHaveProperty("notificacoes");
+    expect(body.notificacoes).toHaveLength(2);
   });
 });
 
@@ -83,7 +78,7 @@ describe("Notifications Routes - PATCH /api/notifications/read-all", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -112,6 +107,6 @@ describe("Notifications Routes - PATCH /api/notifications/read-all", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body).toHaveProperty("status", "sucesso");
-    expect(body).toHaveProperty("atualizadas");
+    expect(body.atualizadas).toBe(2);
   });
 });

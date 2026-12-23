@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { like_project_schema } from "../../schemas/likes/like.schema.js";
+import { and, eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { like, notification, projeto } from "../../db/schema.js";
 
 const Create_like: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,10 +13,11 @@ const Create_like: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { projetoId } = request.params;
         const userId = request.user.id;
 
-        const projetoAlvo = await Fastify.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: { deletedAt: true }
-        });
+        const projetoAlvo = await primeiro(
+            Fastify.db.select({ userId: projeto.userId, titulo: projeto.titulo, deletedAt: projeto.deletedAt })
+                .from(projeto)
+                .where(eq(projeto.id, projetoId))
+        );
 
         if (!projetoAlvo || projetoAlvo.deletedAt) {
             return reply.status(404).send({
@@ -22,42 +26,31 @@ const Create_like: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const result = await Fastify.prisma.$transaction(async (ctx) => {
+        const result = await Fastify.db.transaction(async (tx) => {
+            const removidos = await tx.delete(like)
+                .where(and(eq(like.userId, userId), eq(like.projetoId, projetoId)))
+                .returning({ id: like.id });
 
-            const existingLike = await ctx.like.findUnique({
-                where: { userId_projetoId: { userId, projetoId } }
-            });
+            let liked = false;
+            if (removidos.length === 0) {
+                liked = true;
+                // Clique duplo: se outra requisição já curtiu, não duplica a curtida nem a notificação.
+                const criados = await tx.insert(like)
+                    .values({ userId, projetoId })
+                    .onConflictDoNothing()
+                    .returning({ id: like.id });
 
-            if (existingLike) {
-                await ctx.like.delete({
-                    where: { id: existingLike.id }
-                });
-
-                const count = await ctx.like.count({ where: { projetoId } });
-                return { liked: false, count };
-            }
-
-            await ctx.like.create({
-                data: { userId, projetoId }
-            });
-
-            const projeto = await ctx.projeto.findUnique({
-                where: { id: projetoId }
-            });
-
-            if (projeto && projeto.userId !== userId) {
-                await ctx.notification.create({
-                    data: {
-                        userId: projeto.userId,
+                if (criados.length > 0 && projetoAlvo.userId !== userId) {
+                    await tx.insert(notification).values({
+                        userId: projetoAlvo.userId,
                         actorId: userId,
-                        tipo: Fastify.notiType.NEW_LIKE,
-                        mensagem: `${request.user.nome} curtiu seu projeto ${projeto.titulo}!`
-                    }
-                });
+                        tipo: "NEW_LIKE",
+                        mensagem: `${request.user.nome} curtiu seu projeto ${projetoAlvo.titulo}!`
+                    });
+                }
             }
 
-            const count = await ctx.like.count({ where: { projetoId } });
-            return { liked: true, count };
+            return { liked, count: await tx.$count(like, eq(like.projetoId, projetoId)) };
         });
 
         return reply.status(200).send({

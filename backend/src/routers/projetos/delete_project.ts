@@ -2,27 +2,33 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_dono_projeto } from "../../hooks/verificar_dono_projeto.js";
 import { Schema_del_project } from "../../schemas/projetos/del_project.schema.js";
-import { deleteOwnedAudios, type AudioRef } from "../../lib/safe_delete.js";
+import { deleteOwnedAudios } from "../../lib/safe_delete.js";
+import { eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { projeto, user } from "../../db/schema.js";
+import { audiosDosProjetos } from "../../services/audioRefs.js";
+import { conferirSenha } from "../../lib/senha.js";
+import { limite_senha } from "../../lib/rate_limits.js";
 
 const del_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
     Fastify.addHook("preHandler", verificar_dono_projeto());
 
-    Fastify.delete("/projetos/:id", Schema_del_project, async (request, reply) => {
+    Fastify.delete("/projetos/:id", { ...Schema_del_project, config: limite_senha }, async (request, reply) => {
 
         const { id } = request.params;
         const { senha } = request.body;
         const usuarioLogadoId = request.user.id;
 
-        const user = await Fastify.prisma.user.findUnique({
-            where: { id: usuarioLogadoId }
-        });
+        const conta = await primeiro(
+            Fastify.db.select({ senha: user.senha }).from(user).where(eq(user.id, usuarioLogadoId))
+        );
 
-        if (!user) {
+        if (!conta) {
             return reply.status(404).send({ status: 'erro', mensagem: "Usuário não encontrado" });
         }
 
-        const check_password = await Bun.password.verify(senha, user.senha);
+        const check_password = await conferirSenha(senha, conta.senha);
 
         if (!check_password) {
             Fastify.log.error("erro au autenticar senha");
@@ -33,40 +39,13 @@ const del_project: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const projeto = await Fastify.prisma.projeto.findUnique({
-            where: { id },
-            select: {
-                userId: true,
-                audio_guia: true,
-                camadas: {
-                    select: {
-                        userId: true,
-                        audio_url: true,
-                        versions: { select: { audio_url: true, autorId: true } }
-                    }
-                }
-            }
-        });
+        const refs = await audiosDosProjetos(Fastify.db, eq(projeto.id, id));
 
-        await Fastify.prisma.projeto.update({
-            where: { id },
-            data: { deletedAt: new Date() }
-        });
+        await Fastify.db.update(projeto).set({ deletedAt: new Date() }).where(eq(projeto.id, id));
 
         // Arquivos só depois do banco: uma falha no Storage não deixa o projeto ativo com parte dos áudios apagada.
-        if (projeto) {
-            const refs: AudioRef[] = [{ url: projeto.audio_guia, ownerId: projeto.userId }];
-
-            for (const camada of projeto.camadas ?? []) {
-                for (const version of camada.versions ?? []) {
-                    refs.push({ url: version.audio_url, ownerId: version.autorId });
-                }
-                refs.push({ url: camada.audio_url, ownerId: camada.userId });
-            }
-
-            // Só apaga arquivos dentro do diretório de quem os enviou (bloqueia URLs forjadas/legadas).
-            await deleteOwnedAudios(Fastify, refs);
-        }
+        // Só apaga arquivos dentro do diretório de quem os enviou (bloqueia URLs forjadas/legadas).
+        await deleteOwnedAudios(Fastify, refs);
 
         return reply.status(202).send({
             status: "sucesso",

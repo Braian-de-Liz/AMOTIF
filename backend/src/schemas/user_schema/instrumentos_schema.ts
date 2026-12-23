@@ -7,7 +7,7 @@ const instrumentos_schema = {
         description: 'Atualiza os instrumentos tocados pelo usuário',
         security: [{ bearerAuth: [] }],
         body: Type.Object({
-            instrumentos: Type.Array(Type.String())
+            instrumentos: Type.Array(Type.String({ maxLength: 60 }), { maxItems: 50 })
         }),
         params: Type.Object({
             id: Type.String({ format: 'uuid' })

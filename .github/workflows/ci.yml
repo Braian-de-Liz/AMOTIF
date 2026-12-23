@@ -15,7 +15,7 @@ jobs:
     defaults:
       run:
         working-directory: backend
-    # Segredos fictícios: os testes usam Prisma mockado e nunca tocam banco ou Storage reais.
+    # Segredos fictícios: os testes usam um Postgres em memória (PGlite) e nunca tocam banco ou Storage reais.
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
       JWT_PASSWORD: ci-jwt-secret
@@ -29,7 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun x prisma generate
       - name: Checagem de tipos
         run: bun run check
       - name: Testes

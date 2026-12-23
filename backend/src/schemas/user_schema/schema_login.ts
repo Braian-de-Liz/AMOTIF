@@ -6,8 +6,8 @@ const schema_login = {
         tags: ['usuario'],
         description: 'Autentica um usuário e retorna um token JWT',
         body: Type.Object({
-            email: Type.String({ format: 'email' }),
-            senha: Type.String({ minLength: 8 })
+            email: Type.String({ format: 'email', maxLength: 254 }),
+            senha: Type.String({ minLength: 8, maxLength: 128 })
         }),
         response: {
             200: Type.Object({

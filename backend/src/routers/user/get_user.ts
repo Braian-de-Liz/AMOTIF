@@ -2,6 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_permissao } from "../../hooks/verificar_permissao.js";
 import { schema_get_user } from "../../schemas/user_schema/get_user_schema.js";
+import { eq } from "drizzle-orm";
+import { instrumentosDoUsuario, primeiro } from "../../db/consultas.js";
+import { user } from "../../db/schema.js";
 
 const Get_user: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,17 +14,18 @@ const Get_user: FastifyPluginAsyncTypebox = async (Fastify) => {
 
         const { id } = request.params;
 
-        const check_user = await Fastify.prisma.user.findUnique({
-            where: { id },
-            select: {
-                id: true,
-                nome_completo: true,
-                email: true,
-                bio: true,
-                instrumentos: true,
-                createdAt: true,
-            }
-        });
+        const check_user = await primeiro(
+            Fastify.db.select({
+                id: user.id,
+                nome_completo: user.nome_completo,
+                email: user.email,
+                bio: user.bio,
+                instrumentos: instrumentosDoUsuario,
+                createdAt: user.createdAt
+            })
+                .from(user)
+                .where(eq(user.id, id))
+        );
 
         if (!check_user) {
             Fastify.log.error("usuário não enocntrado");

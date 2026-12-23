@@ -23,7 +23,8 @@ const get_user_with_counts_schema = {
                     _count: Type.Object({
                         seguidores: Type.Number(),
                         seguindo: Type.Number()
-                    })
+                    }),
+                    isFollowing: Type.Boolean()
                 })
             }),
             ...Error_schema

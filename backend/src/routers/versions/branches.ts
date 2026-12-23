@@ -25,73 +25,47 @@ const branch_route: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { nome, baseVersionId } = request.body;
         const userId = request.user.id;
 
-        try {
-            const branch = await createBranch(Fastify.prisma, {
-                nome,
-                camadaId: id,
-                baseVersionId,
-                userId
-            });
+        const branch = await createBranch(Fastify.db, {
+            nome,
+            camadaId: id,
+            baseVersionId,
+            userId
+        });
 
-            return reply.status(201).send({
-                status: "sucesso",
-                branch
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao criar branch";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(201).send({
+            status: "sucesso",
+            branch
+        });
     });
 
     Fastify.get("/layer/:id/branches", list_branches_schema, async (request, reply) => {
         const { id } = request.params;
 
-        try {
-            const branches = await listBranches(Fastify.prisma, id);
+        const branches = await listBranches(Fastify.db, id);
 
-            return reply.status(200).send({
-                status: "sucesso",
-                branches
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao listar branches";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            branches
+        });
     });
 
     Fastify.patch("/layer/:id/switch-branch/:branchId", switch_branch_schema, async (request, reply) => {
         const { id, branchId } = request.params;
-        const userId = request.user.id;
 
-        try {
-            const headVersion = await switchBranch(Fastify.prisma, {
-                camadaId: id,
-                branchId,
-                userId
-            });
+        const headVersion = await switchBranch(Fastify.db, {
+            camadaId: id,
+            branchId
+        });
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: "Branch trocada com sucesso",
-                versao: {
-                    id: headVersion.id,
-                    versionNumber: headVersion.versionNumber,
-                    createdAt: headVersion.createdAt.toISOString()
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao trocar branch";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: "Branch trocada com sucesso",
+            versao: {
+                id: headVersion.id,
+                versionNumber: headVersion.versionNumber,
+                createdAt: headVersion.createdAt.toISOString()
+            }
+        });
     });
 
     Fastify.post("/layer/:id/branches/:branchId/merge", merge_branch_schema, async (request, reply) => {
@@ -99,50 +73,34 @@ const branch_route: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { mensagem } = request.body;
         const userId = request.user.id;
 
-        try {
-            const mergeVersion = await mergeBranch(Fastify.prisma, {
-                camadaId: id,
-                branchId,
-                userId,
-                mensagem
-            });
+        const mergeVersion = await mergeBranch(Fastify.db, {
+            camadaId: id,
+            branchId,
+            userId,
+            mensagem
+        });
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: "Merge realizado com sucesso",
-                versao: {
-                    id: mergeVersion.id,
-                    versionNumber: mergeVersion.versionNumber,
-                    createdAt: mergeVersion.createdAt.toISOString()
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao fazer merge";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: "Merge realizado com sucesso",
+            versao: {
+                id: mergeVersion.id,
+                versionNumber: mergeVersion.versionNumber,
+                createdAt: mergeVersion.createdAt.toISOString()
+            }
+        });
     });
 
     Fastify.delete("/layer/:id/branches/:branchId", delete_branch_schema, async (request, reply) => {
         const { id, branchId } = request.params;
         const userId = request.user.id;
 
-        try {
-            await deleteBranch(Fastify.prisma, id, branchId, userId);
+        await deleteBranch(Fastify.db, id, branchId, userId);
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: "Branch excluída com sucesso"
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao excluir branch";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: "Branch excluída com sucesso"
+        });
     });
 };
 

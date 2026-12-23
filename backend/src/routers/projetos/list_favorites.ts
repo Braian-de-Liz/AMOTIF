@@ -1,6 +1,10 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { list_favorites_schema } from "../../schemas/projetos/favorites.schema.js";
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
+import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { totalCamadas, totalColaboradores } from "../../db/consultas.js";
+import { favorite, projeto, user } from "../../db/schema.js";
+import { lerCursorData, lerLimite, paginar } from "../../lib/paginacao.js";
 
 
 const Favorites_plugin: FastifyPluginAsyncTypebox = async (Fastify) => {
@@ -9,57 +13,47 @@ const Favorites_plugin: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.get("/projetos/favoritos", list_favorites_schema, async (request, reply) => {
         
         const userId = request.user.id;
-        const { cursor, limit: rawLimit } = request.query as { cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorData(request.query.cursor);
 
-        const favoritos_raw = await Fastify.prisma.favorite.findMany({
-            where: {
-                userId,
-                ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {})
+        const favoritos_raw = await Fastify.db.select({
+            createdAt: favorite.createdAt,
+            projeto: {
+                id: projeto.id,
+                titulo: projeto.titulo,
+                genero: projeto.genero,
+                bpm: projeto.bpm,
+                escala: projeto.escala,
+                descricao: projeto.descricao,
+                createdAt: projeto.createdAt
             },
-            orderBy: { createdAt: 'desc' },
-            take: limit + 1,
-            select: {
-                createdAt: true,
-                projeto: {
-                    select: {
-                        id: true,
-                        titulo: true,
-                        genero: true,
-                        bpm: true,
-                        escala: true,
-                        descricao: true,
-                        createdAt: true,
-                        autor: {
-                            select: {
-                                nome_completo: true,
-                                avatar_url: true
-                            }
-                        },
-                        _count: {
-                            select: {
-                                camadas: true,
-                                colaboradores: true
-                            }
-                        }
-                    }
-                }
-            }
-        });
+            autor: { nome_completo: user.nome_completo, avatar_url: user.avatar_url },
+            _count: { camadas: totalCamadas, colaboradores: totalColaboradores }
+        })
+            .from(favorite)
+            .innerJoin(projeto, eq(projeto.id, favorite.projetoId))
+            .innerJoin(user, eq(user.id, projeto.userId))
+            .where(and(
+                eq(favorite.userId, userId),
+                isNull(projeto.deletedAt),
+                cursor && lt(favorite.createdAt, cursor)
+            ))
+            .orderBy(desc(favorite.createdAt))
+            .limit(limit + 1);
 
-        const hasMore = favoritos_raw.length > limit;
-        const items = hasMore ? favoritos_raw.slice(0, limit) : favoritos_raw;
-        const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
+        const { itens, nextCursor } = paginar(favoritos_raw, limit, (linha) => linha.createdAt.toISOString());
 
-        const Favotitos = items.map((f) => ({
+        const favoritos = itens.map((f) => ({
             ...f.projeto,
+            autor: f.autor,
+            _count: f._count,
             createdAt: f.projeto.createdAt.toISOString()
         }));
 
         return reply.status(200).send({
             status: 'sucesso',
-            favoritos: Favotitos,
-            total: Favotitos.length,
+            favoritos: favoritos,
+            total: favoritos.length,
             nextCursor
         });
 

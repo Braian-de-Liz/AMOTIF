@@ -49,6 +49,20 @@ function deriveLegacyKey(): Buffer {
     return cachedLegacyKey;
 }
 
+/** O cadastro aceita CPF com ou sem máscara; guardamos sempre só os 11 dígitos. */
+export function normalizarCPF(cpf: string): string {
+    return cpf.replace(/\D/g, '');
+}
+
+/**
+ * Hashes sob os quais este CPF pode estar gravado. Contas antigas indexaram o texto como foi digitado, então a versão
+ * com máscara também conta até `scripts/reencrypt_cpf.ts` rodar em produção.
+ */
+export function hashesEquivalentes(cpf: string): string[] {
+    const digitos = normalizarCPF(cpf);
+    const comMascara = digitos.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+    return [hashCPF(digitos), hashCPF(comMascara)];
+}
 
 export function hashCPF(cpf: string): string {
     const key = deriveIndexKey();

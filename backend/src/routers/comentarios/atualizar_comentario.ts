@@ -2,7 +2,10 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { atualizar_comentario_schema } from "../../schemas/comentarios/comentarios.schema.js";
 import { contextoDaCamada } from "../../lib/permissoes.js";
-import { SELECT_COMENTARIO, serializarComentario } from "./comum.js";
+import { selecionarComentarios, serializarComentario } from "./comum.js";
+import { eq } from "drizzle-orm";
+import { primeiro, primeiroOu404 } from "../../db/consultas.js";
+import { comentario } from "../../db/schema.js";
 
 const atualizar_comentario: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -13,10 +16,11 @@ const atualizar_comentario: FastifyPluginAsyncTypebox = async (Fastify) => {
         const texto = request.body.texto?.trim();
         const userId = request.user.id;
 
-        const atual = await Fastify.prisma.comentario.findUnique({
-            where: { id },
-            select: { camadaId: true, autorId: true }
-        });
+        const atual = await primeiro(
+            Fastify.db.select({ camadaId: comentario.camadaId, autorId: comentario.autorId })
+                .from(comentario)
+                .where(eq(comentario.id, id))
+        );
         const ctx = atual && await contextoDaCamada(Fastify, atual.camadaId, userId);
 
         if (!atual || !ctx || !ctx.papel) {
@@ -39,19 +43,15 @@ const atualizar_comentario: FastifyPluginAsyncTypebox = async (Fastify) => {
             return reply.status(403).send({ status: "erro", mensagem: "Ação negada: você não pode resolver este comentário." });
         }
 
-        const comentario = await Fastify.prisma.comentario.update({
-            where: { id },
-            data: {
-                ...(texto !== undefined && { texto }),
-                ...(resolvido !== undefined && { resolvido })
-            },
-            select: SELECT_COMENTARIO
-        });
+        await primeiroOu404(
+            Fastify.db.update(comentario).set({ texto, resolvido }).where(eq(comentario.id, id)).returning({ id: comentario.id })
+        );
+        const atualizado = await primeiroOu404(selecionarComentarios(Fastify.db, eq(comentario.id, id)));
 
         return reply.status(200).send({
             status: "sucesso",
             mensagem: "Comentário atualizado.",
-            comentario: serializarComentario(comentario)
+            comentario: serializarComentario(atualizado)
         });
     });
 };

@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { read_notification_schema } from "../../schemas/notification/read_notification_schema.js";
+import { and, eq } from "drizzle-orm";
+import { primeiroOu404 } from "../../db/consultas.js";
+import { notification } from "../../db/schema.js";
 
 const read_notification: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -9,21 +12,13 @@ const read_notification: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id } = request.params;
         const userId = request.user.id;
 
-        const notificacao = await Fastify.prisma.notification.findUnique({
-            where: { id }
-        });
-
-        if (!notificacao || notificacao.userId !== userId) {
-            return reply.status(404).send({
-                status: 'erro',
-                mensagem: 'Notificação não encontrada'
-            });
-        }
-
-        await Fastify.prisma.notification.update({
-            where: { id },
-            data: { lida: true }
-        });
+        await primeiroOu404(
+            Fastify.db.update(notification)
+                .set({ lida: true })
+                .where(and(eq(notification.id, id), eq(notification.userId, userId)))
+                .returning({ id: notification.id }),
+            'Notificação não encontrada'
+        );
 
         return reply.status(200).send({
             status: "sucesso"

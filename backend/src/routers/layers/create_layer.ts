@@ -6,6 +6,10 @@ import { createMainBranchIfNotExists } from "../../services/branchService.js";
 import { audioSigner } from "../../lib/signed_urls.js";
 import { isOwnedAudioUrl, normalizeAudioUrl } from "../../lib/storage_path.js";
 import { papelNoProjeto, pode } from "../../lib/permissoes.js";
+import { eq } from "drizzle-orm";
+import { primeiro, primeiroOu404 } from "../../db/consultas.js";
+import { camada, notification, projeto } from "../../db/schema.js";
+import { resumoDoErro } from "../../lib/erros.js";
 
 const create_Layer: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -17,14 +21,11 @@ const create_Layer: FastifyPluginAsyncTypebox = async (Fastify) => {
         // Aceita também uma URL assinada devolvida pela API; no banco fica sempre a forma canônica.
         const audio_url = normalizeAudioUrl(request.body.audio_url);
 
-        const check_project = await Fastify.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: {
-                userId: true,
-                titulo: true,
-                deletedAt: true
-            }
-        });
+        const check_project = await primeiro(
+            Fastify.db.select({ userId: projeto.userId, titulo: projeto.titulo, deletedAt: projeto.deletedAt })
+                .from(projeto)
+                .where(eq(projeto.id, projetoId))
+        );
 
         if (!check_project || check_project.deletedAt) {
             Fastify.log.error("projeto não existente");
@@ -55,55 +56,46 @@ const create_Layer: FastifyPluginAsyncTypebox = async (Fastify) => {
         }
 
         // Camada, versão inicial e branch main são gravadas juntas: se uma etapa falhar, nada fica órfão.
-        const nova_camada = await Fastify.prisma.$transaction(async (tx) => {
-            const camada = await tx.camada.create({
-                data: {
-                    nome_trilha,
-                    audio_url,
-                    instrumento_tag,
-                    delay_offset,
-                    volume_padrao,
-                    bpm_original: bpm_original ?? null,
-                    transposicao_semitons: transposicao_semitons ?? 0,
-                    // Toda contribuição entra como pendente; só o dono do projeto aprova.
-                    esta_aprovada: false,
-                    projetoId,
-                    userId
-                }
-            })
+        const nova_camada = await Fastify.db.transaction(async (tx) => {
+            const nova = await primeiroOu404(
+                tx.insert(camada)
+                    .values({
+                        nome_trilha,
+                        audio_url,
+                        instrumento_tag,
+                        delay_offset,
+                        volume_padrao,
+                        bpm_original,
+                        transposicao_semitons,
+                        // Toda contribuição entra como pendente; só o dono do projeto aprova.
+                        esta_aprovada: false,
+                        projetoId,
+                        userId
+                    })
+                    .returning()
+            );
 
-            await createInitialVersion(tx, camada.id, userId, {
-                audio_url,
-                nome_trilha,
-                instrumento_tag,
-                delay_offset: delay_offset ?? 0,
-                volume_padrao: volume_padrao ?? 1.0,
-                bpm_original: camada.bpm_original,
-                transposicao_semitons: camada.transposicao_semitons
-            }, tag);
+            await createInitialVersion(tx, nova.id, userId, nova, tag);
+            await createMainBranchIfNotExists(tx, nova.id, userId);
 
-            await createMainBranchIfNotExists(tx, camada.id, userId);
-
-            return camada;
+            return nova;
         });
 
         if (userId !== check_project.userId) {
 
             try {
-                await Fastify.prisma.notification.create({
-                    data: {
-                        userId: check_project.userId,
-                        actorId: userId,
-                        projetoId: projetoId,
-                        tipo: "NEW_LAYER",
-                        mensagem: `${request.user.nome} adicionou uma nova trilha ao seu projeto "${check_project.titulo}"!`
-                    }
+                await Fastify.db.insert(notification).values({
+                    userId: check_project.userId,
+                    actorId: userId,
+                    projetoId,
+                    tipo: "NEW_LAYER",
+                    mensagem: `${request.user.nome} adicionou uma nova trilha ao seu projeto "${check_project.titulo}"!`
                 });
                 Fastify.log.info(`Notificação enviada para o usuário ${check_project.userId}`);
             }
 
             catch (err) {
-                Fastify.log.error("Falha ao gerar notificação de nova camada:" + err);
+                Fastify.log.error("Falha ao gerar notificação de nova camada: " + resumoDoErro(err));
             }
 
         }
@@ -120,8 +112,8 @@ const create_Layer: FastifyPluginAsyncTypebox = async (Fastify) => {
                 instrumento_tag: nova_camada.instrumento_tag,
                 delay_offset: nova_camada.delay_offset,
                 volume_padrao: nova_camada.volume_padrao,
-                bpm_original: nova_camada.bpm_original ?? null,
-                transposicao_semitons: nova_camada.transposicao_semitons ?? 0,
+                bpm_original: nova_camada.bpm_original,
+                transposicao_semitons: nova_camada.transposicao_semitons,
                 esta_aprovada: nova_camada.esta_aprovada,
                 projetoId: nova_camada.projetoId,
                 userId: nova_camada.userId,

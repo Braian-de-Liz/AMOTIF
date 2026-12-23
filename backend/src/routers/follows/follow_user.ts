@@ -1,5 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
+import { and, eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { follows, notification, user } from "../../db/schema.js";
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
+import { resumoDoErro } from "../../lib/erros.js";
 import { follow_schema } from "../../schemas/follows/follow_user_schema.js";
 
 const follow_user: FastifyPluginAsyncTypebox = async (Fastify) => {
@@ -17,80 +21,53 @@ const follow_user: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const targetUser = await Fastify.prisma.user.findUnique({
-            where: { id: followingId },
-            select: { id: true }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ id: user.id }).from(user).where(eq(user.id, followingId))
+        );
 
-        if (!targetUser) {
+        if (!alvo) {
             return reply.status(404).send({
                 status: "erro",
                 mensagem: "Usuário não encontrado."
             });
         }
 
-        try {
-            const existingFollow = await Fastify.prisma.follows.findUnique({
-                where: {
-                    followerId_followingId: {
-                        followerId: followerId,
-                        followingId: followingId
-                    }
-                }
-            });
+        const removidos = await Fastify.db.delete(follows)
+            .where(and(eq(follows.followerId, followerId), eq(follows.followingId, followingId)))
+            .returning({ followerId: follows.followerId });
 
-            if (existingFollow) {
-                await Fastify.prisma.follows.delete({
-                    where: {
-                        followerId_followingId: {
-                            followerId: followerId,
-                            followingId: followingId
-                        }
-                    }
-                });
-
-                return reply.status(200).send({
-                    status: "sucesso",
-                    mensagem: "Deixou de seguir o músico",
-                    seguindo: false
-                });
-            }
-
-            await Fastify.prisma.follows.create({
-                data: {
-                    followerId: followerId,
-                    followingId: followingId
-                }
-            });
-
-            try {
-                await Fastify.prisma.notification.create({
-                    data: {
-                        userId: followingId,
-                        actorId: followerId,
-                        tipo: "NEW_FOLLOWER",
-                        mensagem: `${request.user.nome} começou a seguir você!`
-                    }
-                });
-            } catch (notifError) {
-
-                Fastify.log.error("Erro ao criar notificação de follow:" + notifError);
-            }
-
+        if (removidos.length > 0) {
             return reply.status(200).send({
                 status: "sucesso",
-                mensagem: "Agora você está seguindo este músico!",
-                seguindo: true
-            });
-
-        } catch (followError) {
-            Fastify.log.error("Erro ao processar follow:" + followError);
-            return reply.status(500).send({
-                status: "erro",
-                mensagem: "Erro interno ao processar follow"
+                mensagem: "Deixou de seguir o músico",
+                seguindo: false
             });
         }
 
+        // Clique duplo: se outra requisição já criou, não duplica o registro nem a notificação.
+        const criados = await Fastify.db.insert(follows)
+            .values({ followerId, followingId })
+            .onConflictDoNothing()
+            .returning({ followerId: follows.followerId });
+
+        if (criados.length > 0) {
+            try {
+                await Fastify.db.insert(notification).values({
+                    userId: followingId,
+                    actorId: followerId,
+                    tipo: "NEW_FOLLOWER",
+                    mensagem: `${request.user.nome} começou a seguir você!`
+                });
+            } catch (err) {
+                Fastify.log.error("Erro ao criar notificação de follow: " + resumoDoErro(err));
+            }
+        }
+
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: "Agora você está seguindo este músico!",
+            seguindo: true
+        });
     });
 }
 

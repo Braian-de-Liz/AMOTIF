@@ -3,8 +3,6 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { convite_project } from "../src/routers/colaboration/convite_project.js";
 import { Accept_invite } from "../src/routers/colaboration/accept_invite.js";
 import { colaborators } from "../src/routers/colaboration/colaboretors.js";
@@ -12,43 +10,21 @@ import { list_invite } from "../src/routers/colaboration/list_invite.js";
 import { Delete_Colab } from "../src/routers/colaboration/delete_colab.js";
 import { Reject_Invite } from "../src/routers/colaboration/reject_invite.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { USUARIO, bancoPlugin, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma = {
-  convite: {
-    findFirst: async () => null,
-    findMany: async () => [],
-    create: async (data: any) => ({
-      id: "test-invite-id",
-      ...data.data,
-      expira_em: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      token_convite: "test-token",
-    }),
-    delete: async () => ({ id: "test-invite-id" }),
-  },
-  colaborador: {
-    findFirst: async () => null,
-    create: async (data: any) => ({ id: "test-colab-id", ...data.data }),
-    delete: async () => ({ id: "test-colab-id" }),
-  },
-  projeto: {
-    findUnique: async () => ({ id: VALID_UUID, userId: "test-user-id", titulo: "Test Project" }),
-  },
-  $transaction: async (ops: any[]) => ops.map(() => ({})),
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: USUARIO, email: "test@example.com" });
+  await criarProjeto(USUARIO, { id: VALID_UUID });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(convite_project, { prefix: "/api" });
@@ -69,7 +45,7 @@ describe("Colaboration Routes - POST /api/colaboration/:id/invite", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -115,7 +91,7 @@ describe("Colaboration Routes - POST /api/colaboration/:id/accept", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -154,7 +130,7 @@ describe("Colaboration Routes - GET /api/colaboration/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -182,7 +158,7 @@ describe("Colaboration Routes - GET /api/colaboration/:id/invite", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -219,7 +195,7 @@ describe("Colaboration Routes - DELETE /api/colaboration/:projetoId/remove/:user
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -256,7 +232,7 @@ describe("Colaboration Routes - DELETE /api/colaboration/:projetoId/reject", () 
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });

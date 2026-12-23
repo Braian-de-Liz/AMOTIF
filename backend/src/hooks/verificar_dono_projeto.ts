@@ -1,5 +1,8 @@
 // back_end\src\hooks\verificar_dono_projeto.ts
 import { FastifyReply, FastifyRequest } from "fastify";
+import { eq } from "drizzle-orm";
+import { primeiro } from "../db/consultas.js";
+import { projeto } from "../db/schema.js";
 
 /**
  * Cria um hook que exige que o usuário logado seja o dono do projeto cujo ID está em `params[paramName]`.
@@ -18,19 +21,20 @@ function verificar_dono_projeto(paramName: string = 'id') {
             });
         }
 
-        const projeto = await request.server.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: { userId: true, deletedAt: true }
-        });
+        const alvo = await primeiro(
+            request.server.db.select({ userId: projeto.userId, deletedAt: projeto.deletedAt })
+                .from(projeto)
+                .where(eq(projeto.id, projetoId))
+        );
 
-        if (!projeto || projeto.deletedAt) {
+        if (!alvo || alvo.deletedAt) {
             return reply.status(404).send({
                 status: "erro",
                 mensagem: "Projeto não encontrado."
             });
         }
 
-        if (projeto.userId !== usuarioLogadoId) {
+        if (alvo.userId !== usuarioLogadoId) {
             return reply.status(403).send({
                 status: "erro",
                 mensagem: "Ação negada: Você não é o autor deste projeto."

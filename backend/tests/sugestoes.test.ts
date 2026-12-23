@@ -3,71 +3,32 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { criar_sugestao } from "../src/routers/sugestoes/criar_sugestao.js";
 import { listar_sugestoes } from "../src/routers/sugestoes/listar_sugestoes.js";
 import { atualizar_sugestao } from "../src/routers/sugestoes/atualizar_sugestao.js";
 import { deletar_sugestao } from "../src/routers/sugestoes/deletar_sugestao.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarProjeto, criarUsuario, db, limparBanco } from "./helpers/banco.js";
+import * as t from "../src/db/schema.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const OTHER_UUID = "223e4567-e89b-12d3-a456-426614174001";
 
-const mockSugestao = {
-  id: VALID_UUID,
-  titulo: "Sugestão de melhoria",
-  descricao: "Adicionar mais reverb na guitarra",
-  status: "ABERTA",
-  projetoId: VALID_UUID,
-  autorId: VALID_UUID,
-  createdAt: new Date("2026-08-01T10:00:00Z"),
-  updatedAt: new Date("2026-08-01T10:00:00Z"),
-  autor: { id: VALID_UUID, nome_completo: "Test User", avatar_url: null },
-  projeto: { userId: VALID_UUID },
-};
-
-const mockPrisma = {
-  projeto: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) return { id: VALID_UUID, userId: VALID_UUID };
-      return null;
-    },
-  },
-  sugestao: {
-    create: async (args: any) => ({
-      id: VALID_UUID,
-      ...args.data,
-      status: "ABERTA",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      autor: { id: VALID_UUID, nome_completo: "Test User", avatar_url: null },
-    }),
-    findMany: async () => [mockSugestao],
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) return { ...mockSugestao };
-      return null;
-    },
-    update: async (args: any) => ({
-      ...mockSugestao,
-      ...args.data,
-      updatedAt: new Date(),
-    }),
-    delete: async () => ({}),
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await criarProjeto(VALID_UUID, { id: VALID_UUID });
+  await db.insert(t.sugestao).values({
+    id: VALID_UUID, titulo: "Sugestão de melhoria", descricao: "Adicionar mais reverb na guitarra",
+    projetoId: VALID_UUID, autorId: VALID_UUID,
+  });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(criar_sugestao, { prefix: "/api" });
@@ -255,39 +216,19 @@ describe("Sugestões - DELETE /api/sugestoes/:id", () => {
   });
 
   it("deve retornar 403 se usuário não for autor nem dono do projeto", async () => {
-    const mockPrismaOtherUser = {
-      ...mockPrisma,
-      sugestao: {
-        ...mockPrisma.sugestao,
-        findUnique: async () => ({
-          ...mockSugestao,
-          autorId: OTHER_UUID,
-          projeto: { userId: OTHER_UUID },
-        }),
-      },
-    };
+    await criarUsuario({ id: OTHER_UUID });
+    const projeto = await criarProjeto(OTHER_UUID);
+    await db.insert(t.sugestao).values({
+      id: OTHER_UUID, titulo: "Alheia", descricao: "De outra pessoa", projetoId: projeto.id, autorId: OTHER_UUID,
+    });
 
-    const appOther = Fastify();
-    appOther.register(cors, { origin: true });
-    appOther.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-    appOther.register(
-      fp(async (fastify: FastifyInstance) => {
-        fastify.decorate("prisma", mockPrismaOtherUser as unknown as PrismaClient);
-        fastify.decorate("notiType", notiTypeMock);
-      })
-    );
-    appOther.setErrorHandler(globalErrorHandler);
-    appOther.register(deletar_sugestao, { prefix: "/api" });
-    await appOther.ready();
-
-    const otherToken = appOther.jwt.sign({ id: VALID_UUID, nome: "Outro", email: "outro@test.com" });
-    const res = await appOther.inject({
+    const otherToken = app.jwt.sign({ id: VALID_UUID, nome: "Outro", email: "outro@test.com" });
+    const res = await app.inject({
       method: "DELETE",
-      url: `/api/sugestoes/${VALID_UUID}`,
+      url: `/api/sugestoes/${OTHER_UUID}`,
       headers: { Authorization: `Bearer ${otherToken}` },
     });
     expect(res.statusCode).toBe(403);
-    await appOther.close();
   });
 
   it("deve retornar 200 ao deletar sugestão (happy path - autor)", async () => {

@@ -7,10 +7,12 @@ import cors from '@fastify/cors'
 import fastifyJwt from "@fastify/jwt";
 import multipart from '@fastify/multipart';
 import rate_limite from '@fastify/rate-limit';
-import { COOKIE_SECRET, isProduction, secure_state, sameSite_state } from './config.enviriment.js';
+import helmet from '@fastify/helmet';
+import { COOKIE_SECRET, ORIGENS_PERMITIDAS, isProduction, secure_state, sameSite_state } from './config.enviriment.js';
 import { health_route } from '../routers/health/health.js';
 import { Dados_route } from '../routers/health/dados.js';
-import { prisma_plugin, prisma, notiType } from './prisma.js';
+import { db_plugin, type Db } from './db.js';
+import { verificar_origem } from '../hooks/verificar_origem.js';
 import { Upload_Service, MAX_FILE_SIZE } from './upload.js';
 import { globalErrorHandler } from './global_Error.js';
 import { assertCpfConfig } from './cpf.js';
@@ -31,7 +33,8 @@ try {
 }
 
 
-const InfraPlugin: FastifyPluginAsync = async (Fastify) => {
+/** `db` permite aos testes usar um banco em memória. */
+const InfraPlugin: FastifyPluginAsync<{ db?: Db }> = async (Fastify, opcoes) => {
 
     await Fastify.register(swagger, {
         openapi: {
@@ -54,28 +57,29 @@ const InfraPlugin: FastifyPluginAsync = async (Fastify) => {
 
     await Fastify.register(fastifyJwt, {
         secret: JWT_SECRET,
-        sign: { expiresIn: '4h', iss: 'amotif-api', aud: 'amotif-client' }
+        sign: { expiresIn: '4h', iss: 'amotif-api', aud: 'amotif-client' },
+        verify: { algorithms: ['HS256'], allowedIss: 'amotif-api', allowedAud: 'amotif-client' }
     });
+
+    // Antes das rotas: os hooks do Fastify só valem para o que é registrado depois deles.
+    await Fastify.register(helmet);
 
     Fastify.get('/', async () => {
         return { status: "online", app: "AMOTIF API", docs: "/docs" };
     });
 
-
-
-
-    await Fastify.register(prisma_plugin);
-    Fastify.decorate('prisma', prisma);
-    Fastify.decorate('notiType', notiType);
+    if (opcoes.db) Fastify.decorate('db', opcoes.db);
+    else await Fastify.register(db_plugin);
 
     Fastify.setErrorHandler(globalErrorHandler);
     await Fastify.register(Upload_Service);
 
     await Fastify.register(cors, {
-        origin: ["http://localhost:5173", "https://amotif-music.onrender.com", "https://amotif.onrender.com"],
+        origin: ORIGENS_PERMITIDAS,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         credentials: true
     });
+    Fastify.addHook("onRequest", verificar_origem);
 
     await Fastify.register(multipart, {
         limits: {

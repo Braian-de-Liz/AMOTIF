@@ -1,41 +1,36 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { list_followers_schema } from "../../schemas/follows/list_followers.schema.js";
+import { and, desc, eq, lt } from "drizzle-orm";
+import { autorResumo } from "../../db/consultas.js";
+import { follows, user } from "../../db/schema.js";
+import { lerCursorData, lerLimite, paginar } from "../../lib/paginacao.js";
 
 const list_followers: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
 
     Fastify.get("/follows", list_followers_schema, async (request, reply) => {
         const UserId = request.user.id;
-        const { cursor, limit: rawLimit } = request.query as { cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorData(request.query.cursor);
 
-        const totalSeguidores = await Fastify.prisma.follows.count({ where: { followingId: UserId } });
+        const totalSeguidores = await Fastify.db.$count(follows, eq(follows.followingId, UserId));
 
-        const rawFollows = await Fastify.prisma.follows.findMany({
-            where: {
-                followingId: UserId,
-                ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {})
-            },
-            orderBy: { createdAt: 'desc' },
-            take: limit + 1,
-            include: {
-                follower: {
-                    select: {
-                        id: true,
-                        nome_completo: true,
-                        avatar_url: true,
-                        bio: true
-                    }
-                }
-            }
-        });
+        const rawFollows = await Fastify.db.select({
+            followerId: follows.followerId,
+            followingId: follows.followingId,
+            createdAt: follows.createdAt,
+            follower: { ...autorResumo, bio: user.bio }
+        })
+            .from(follows)
+            .innerJoin(user, eq(user.id, follows.followerId))
+            .where(and(eq(follows.followingId, UserId), cursor && lt(follows.createdAt, cursor)))
+            .orderBy(desc(follows.createdAt))
+            .limit(limit + 1);
 
-        const hasMore = rawFollows.length > limit;
-        const items = hasMore ? rawFollows.slice(0, limit) : rawFollows;
-        const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
+        const { itens, nextCursor } = paginar(rawFollows, limit, (linha) => linha.createdAt.toISOString());
 
-        const follows = items.map(f => ({
+        const seguidores = itens.map(f => ({
             ...f,
             createdAt: f.createdAt.toISOString()
         }));
@@ -43,7 +38,7 @@ const list_followers: FastifyPluginAsyncTypebox = async (Fastify) => {
         return reply.status(200).send({
             status: "sucesso",
             mensagem: "Followers listados com sucesso",
-            follows: follows,
+            follows: seguidores,
             total: totalSeguidores,
             nextCursor
         });

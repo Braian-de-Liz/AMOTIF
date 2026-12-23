@@ -2,6 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { schema_auth_layer } from "../../schemas/layers/auth_layer.js";
 import { papelNoProjeto, pode } from "../../lib/permissoes.js";
+import { eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { camada as tCamada, projeto } from "../../db/schema.js";
 
 const patch_layer_status: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,15 +14,15 @@ const patch_layer_status: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { aprovada } = request.body;
         const usuarioLogadoId = request.user.id;
 
-        const camada = await Fastify.prisma.camada.findUnique({
-            where: { id: layerId },
-            select: {
-                deletedAt: true,
-                projeto: {
-                    select: { id: true, userId: true, deletedAt: true }
-                }
-            }
-        });
+        const camada = await primeiro(
+            Fastify.db.select({
+                deletedAt: tCamada.deletedAt,
+                projeto: { id: projeto.id, userId: projeto.userId, deletedAt: projeto.deletedAt }
+            })
+                .from(tCamada)
+                .innerJoin(projeto, eq(projeto.id, tCamada.projetoId))
+                .where(eq(tCamada.id, layerId))
+        );
 
         if (!camada || camada.deletedAt || camada.projeto.deletedAt) return reply.status(404).send({
             status: 'erro',
@@ -35,10 +38,7 @@ const patch_layer_status: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        await Fastify.prisma.camada.update({
-            where: { id: layerId },
-            data: { esta_aprovada: aprovada }
-        });
+        await Fastify.db.update(tCamada).set({ esta_aprovada: aprovada }).where(eq(tCamada.id, layerId));
 
         return reply.status(200).send({
             status: "sucesso",

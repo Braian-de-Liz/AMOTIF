@@ -4,48 +4,34 @@ import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import cookie from "@fastify/cookie";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { refresh_token } from "../src/routers/user/refresh.js";
 import { logout_user } from "../src/routers/user/logout.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarUsuario, db, limparBanco } from "./helpers/banco.js";
+import * as t from "../src/db/schema.js";
+import { generateRefreshToken, hashRefreshToken } from "../src/services/refreshToken.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-// Estado do token usado nos testes de rotação; cada teste redefine o que precisa.
-let tokenEstado: { used: boolean; usedAt: Date | null } = { used: false, usedAt: null };
-let claimCount = 1;
-let deleteManyCalls: any[] = [];
+const TOKEN = "valid-refresh-token";
 
-const mockPrisma: any = {
-  $transaction: async (arg: any) => (typeof arg === "function" ? arg(mockPrisma) : Promise.all(arg)),
-  refreshToken: {
-    findUnique: async (args: any) => {
-      if (args.where?.token === "valid-refresh-token") {
-        return {
-          id: "token-id",
-          token: "valid-refresh-token",
-          userId: VALID_UUID,
-          used: tokenEstado.used,
-          usedAt: tokenEstado.usedAt,
-          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-          user: { id: VALID_UUID, nome_completo: "Test User", email: "test@example.com" },
-        };
-      }
-      return null;
-    },
-    update: async () => ({}),
-    updateMany: async () => ({ count: claimCount }),
-    create: async (args: any) => ({ id: "new-token-id", ...args.data }),
-    delete: async () => ({}),
-    deleteMany: async (args: any) => { deleteManyCalls.push(args); return {}; },
-  },
-};
+/** Deixa só um refresh token no banco, no estado pedido, mais uma segunda sessão do mesmo usuário. */
+async function prepararTokens(estado: { used?: boolean; usedAt?: Date | null } = {}) {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await db.insert(t.refreshToken).values({
+    token: hashRefreshToken(TOKEN),
+    userId: VALID_UUID,
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    ...estado,
+  });
+  await generateRefreshToken(db, VALID_UUID);
+}
 
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+const contarTokens = () => db.$count(t.refreshToken);
+
+beforeAll(async () => {
+  await prepararTokens();
 });
 
 async function buildApp(): Promise<FastifyInstance> {
@@ -53,7 +39,7 @@ async function buildApp(): Promise<FastifyInstance> {
   app.register(cors, { origin: true });
   app.register(cookie);
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(refresh_token, { prefix: "/api" });
@@ -117,33 +103,43 @@ describe("Auth - POST /api/usuario/refresh", () => {
       headers: { cookie: cookieHeader("refresh_token", "valid-refresh-token") },
     });
 
-    beforeEach(() => {
-      tokenEstado = { used: false, usedAt: null };
-      claimCount = 1;
-      deleteManyCalls = [];
+    beforeEach(() => prepararTokens());
+
+    it("grava só o hash do token novo e marca o antigo como usado", async () => {
+      const res = await refreshComToken();
+      expect(res.statusCode).toBe(200);
+
+      const cookies = [res.headers["set-cookie"]].flat().join(";");
+      const novo = /refresh_token=([^;]+)/.exec(cookies)![1];
+      const linhas = await db.select().from(t.refreshToken);
+      expect(linhas).toHaveLength(3);
+      expect(linhas.some((l) => l.token === novo)).toBe(false);
+      expect(linhas.some((l) => l.token === hashRefreshToken(novo))).toBe(true);
+      expect(linhas.find((l) => l.token === hashRefreshToken(TOKEN))!.used).toBe(true);
     });
 
-    it("perdeu a corrida pela reivindicação atômica → 409 sem limpar cookies", async () => {
-      claimCount = 0;
-      const res = await refreshComToken();
-      expect(res.statusCode).toBe(409);
-      expect(res.headers["set-cookie"]).toBeUndefined();
-      expect(deleteManyCalls).toHaveLength(0);
+    it("o hash gravado no banco não serve como token", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/usuario/refresh",
+        headers: { cookie: cookieHeader("refresh_token", hashRefreshToken(TOKEN)) },
+      });
+      expect(res.statusCode).toBe(401);
     });
 
     it("token já usado há poucos segundos (outra aba) → 409 sem derrubar sessões", async () => {
-      tokenEstado = { used: true, usedAt: new Date(Date.now() - 2_000) };
+      await prepararTokens({ used: true, usedAt: new Date(Date.now() - 2_000) });
       const res = await refreshComToken();
       expect(res.statusCode).toBe(409);
       expect(res.headers["set-cookie"]).toBeUndefined();
-      expect(deleteManyCalls).toHaveLength(0);
+      expect(await contarTokens()).toBe(2);
     });
 
     it("token já usado fora da janela (reuso) → 401 e apaga todas as sessões do usuário", async () => {
-      tokenEstado = { used: true, usedAt: new Date(Date.now() - 60_000) };
+      await prepararTokens({ used: true, usedAt: new Date(Date.now() - 60_000) });
       const res = await refreshComToken();
       expect(res.statusCode).toBe(401);
-      expect(deleteManyCalls).toEqual([{ where: { userId: VALID_UUID } }]);
+      expect(await contarTokens()).toBe(0);
     });
   });
 });
@@ -153,6 +149,7 @@ describe("Auth - POST /api/usuario/logout", () => {
   let token: string;
 
   beforeAll(async () => {
+    await prepararTokens();
     app = await buildApp();
     token = app.jwt.sign({ id: VALID_UUID, nome: "Test User", email: "test@example.com" });
   });
@@ -174,6 +171,8 @@ describe("Auth - POST /api/usuario/logout", () => {
     const body = res.json();
     expect(body.status).toBe("sucesso");
     expect(body.mensagem).toContain("Logout");
+    // Só a sessão deste cookie é encerrada.
+    expect(await contarTokens()).toBe(1);
   });
 
   it("deve retornar 200 mesmo sem refresh_token no cookie", async () => {

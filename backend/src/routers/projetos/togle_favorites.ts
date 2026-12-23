@@ -1,6 +1,9 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { favorite_toggle_schema } from "../../schemas/projetos/favorites.schema.js";
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
+import { and, eq } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { favorite, projeto } from "../../db/schema.js";
 
 
 const Toggle_favorite: FastifyPluginAsyncTypebox = async (Fastify) => {
@@ -10,15 +13,11 @@ const Toggle_favorite: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { projetoId } = request.params;
         const userId = request.user.id;
 
-        const existing = await Fastify.prisma.favorite.findUnique({
-            where: { userId_projetoId: { userId, projetoId } }
-        });
+        const removidos = await Fastify.db.delete(favorite)
+            .where(and(eq(favorite.userId, userId), eq(favorite.projetoId, projetoId)))
+            .returning({ id: favorite.id });
 
-        if (existing) {
-            await Fastify.prisma.favorite.delete({
-                where: { id: existing.id }
-            });
-
+        if (removidos.length > 0) {
             return reply.status(200).send({
                 status: "sucesso",
                 favoritado: false
@@ -26,12 +25,11 @@ const Toggle_favorite: FastifyPluginAsyncTypebox = async (Fastify) => {
         }
 
 
-        const projeto = await Fastify.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: { id: true, deletedAt: true }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ deletedAt: projeto.deletedAt }).from(projeto).where(eq(projeto.id, projetoId))
+        );
 
-        if (!projeto || projeto.deletedAt) {
+        if (!alvo || alvo.deletedAt) {
             Fastify.log.error("projeto não encontrado, 404");
 
             return reply.status(404).send({
@@ -40,9 +38,7 @@ const Toggle_favorite: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        await Fastify.prisma.favorite.create({
-            data: { userId, projetoId }
-        });
+        await Fastify.db.insert(favorite).values({ userId, projetoId }).onConflictDoNothing();
 
         return reply.status(200).send({
             status: 'sucesso',

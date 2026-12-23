@@ -14,26 +14,18 @@ const rollback_route: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id, versionId } = request.params;
         const userId = request.user.id;
 
-        try {
-            const versao = await rollbackToVersion(Fastify.prisma, id, versionId, userId);
+        const versao = await rollbackToVersion(Fastify.db, id, versionId, userId);
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: `Rollback realizado com sucesso para a versão ${versao.versionNumber}`,
-                versao: {
-                    id: versao.id,
-                    versionNumber: versao.versionNumber,
-                    mensagem: versao.mensagem,
-                    createdAt: versao.createdAt.toISOString()
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao realizar rollback";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: `Rollback realizado com sucesso para a versão ${versao.versionNumber}`,
+            versao: {
+                id: versao.id,
+                versionNumber: versao.versionNumber,
+                mensagem: versao.mensagem,
+                createdAt: versao.createdAt.toISOString()
+            }
+        });
     });
 };
 

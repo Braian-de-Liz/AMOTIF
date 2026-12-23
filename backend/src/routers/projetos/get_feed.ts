@@ -1,8 +1,14 @@
-import { MusicGenre, StatusProjeto } from "@prisma/client";
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { get_feed_schema } from "../../schemas/projetos/get_explorer.js";
 import { audioSigner } from "../../lib/signed_urls.js";
+import { and, desc, eq, isNull, not } from "drizzle-orm";
+import { autorResumo, depoisDoCursor, existe, igualSemCaixa, instrumentosDoUsuario, totalCamadas, totalColaboradores, totalLikes } from "../../db/consultas.js";
+import { camada, projeto, user } from "../../db/schema.js";
+import { paginar } from "../../lib/paginacao.js";
+import { marcacoesDoUsuario } from "../../services/marcacoes.js";
+
+const LIMITE = 50;
 
 const searth_feed: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,84 +17,52 @@ const searth_feed: FastifyPluginAsyncTypebox = async (Fastify) => {
         const userId = request.user.id;
         const { genero, status, instrumentoFaltante, cursor } = request.query;
 
-        const projetosRaw = await Fastify.prisma.projeto.findMany({
-            where: {
-                deletedAt: null,
-                ...(genero && { genero: genero as MusicGenre }),
-                ...(status && { status: status as StatusProjeto }),
-                ...(instrumentoFaltante && {
-                    camadas: {
-                        none: {
-                            // A tag é texto livre: "baixo" e "Baixo" são o mesmo instrumento.
-                            instrumento_tag: { equals: instrumentoFaltante, mode: 'insensitive' },
-                            esta_aprovada: true
-                        }
-                    }
-                })
-            },
-            take: 51,
-            ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-            orderBy: [
-                { createdAt: 'desc' },
-                { id: 'desc' }
-            ],
-            select: {
-                id: true,
-                titulo: true,
-                genero: true,
-                bpm: true,
-                escala: true,
-                descricao: true,
-                status: true,
-                audio_guia: true,
-                createdAt: true,
-                autor: {
-                    select: {
-                        id: true,
-                        nome_completo: true,
-                        avatar_url: true,
-                        instrumentos: true
-                    }
-                },
-                _count: {
-                    select: {
-                        likes: true,
-                        camadas: true,
-                        colaboradores: true
-                    }
-                }
-            }
-        });
+        const projetosRaw = await Fastify.db.select({
+            id: projeto.id,
+            titulo: projeto.titulo,
+            genero: projeto.genero,
+            bpm: projeto.bpm,
+            escala: projeto.escala,
+            descricao: projeto.descricao,
+            status: projeto.status,
+            audio_guia: projeto.audio_guia,
+            createdAt: projeto.createdAt,
+            autor: { ...autorResumo, instrumentos: instrumentosDoUsuario },
+            _count: { likes: totalLikes, camadas: totalCamadas, colaboradores: totalColaboradores }
+        })
+            .from(projeto)
+            .innerJoin(user, eq(user.id, projeto.userId))
+            .where(and(
+                isNull(projeto.deletedAt),
+                genero && eq(projeto.genero, genero),
+                status && eq(projeto.status, status),
+                // A tag é texto livre: "baixo" e "Baixo" são o mesmo instrumento.
+                instrumentoFaltante
+                    ? not(existe(camada, and(
+                        eq(camada.projetoId, projeto.id),
+                        igualSemCaixa(camada.instrumento_tag, instrumentoFaltante),
+                        eq(camada.esta_aprovada, true)
+                    )))
+                    : undefined,
+                cursor ? depoisDoCursor(projeto, cursor) : undefined
+            ))
+            .orderBy(desc(projeto.createdAt), desc(projeto.id))
+            .limit(LIMITE + 1);
 
-        const projetoIds = projetosRaw.map(p => p.id);
+        const { itens, nextCursor } = paginar(projetosRaw, LIMITE, (p) => p.id);
 
-        const [userLikes, userFavorites, sign] = await Promise.all([
-            Fastify.prisma.like.findMany({
-                where: { userId, projetoId: { in: projetoIds } },
-                select: { projetoId: true }
-            }),
-            Fastify.prisma.favorite.findMany({
-                where: { userId, projetoId: { in: projetoIds } },
-                select: { projetoId: true }
-            }),
+        const [marcacoes, sign] = await Promise.all([
+            marcacoesDoUsuario(Fastify.db, userId, itens.map(p => p.id)),
             // Prévia de áudio no card: o guia precisa sair assinado, como no detalhe do projeto.
-            audioSigner(Fastify.storage, projetosRaw.map(p => p.audio_guia))
+            audioSigner(Fastify.storage, itens.map(p => p.audio_guia))
         ]);
 
-        const likedSet = new Set(userLikes.map(l => l.projetoId));
-        const favoritedSet = new Set(userFavorites.map(f => f.projetoId));
-
-        const projetos = projetosRaw.map(({ id, titulo, genero, bpm, escala, descricao, status, audio_guia, createdAt, autor, _count }) => ({
-            id, titulo, genero, bpm, escala, descricao, status,
-            audio_guia: sign(audio_guia),
-            createdAt: createdAt.toISOString(),
-            autor, _count,
-            userHasLiked: likedSet.has(id),
-            userHasFavorited: favoritedSet.has(id),
+        const projetos = itens.map((p) => ({
+            ...p,
+            audio_guia: sign(p.audio_guia),
+            createdAt: p.createdAt.toISOString(),
+            ...marcacoes(p.id)
         }));
-
-        const nextCursor = projetos.length > 50 ? projetos[49].id : null;
-        if (nextCursor) projetos.length = 50;
 
         return reply.status(200).send({
             status: 'sucesso',

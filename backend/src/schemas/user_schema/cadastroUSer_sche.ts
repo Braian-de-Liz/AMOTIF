@@ -7,7 +7,7 @@ const schema_register = {
         description: 'Registra um novo usuário no sistema',
         body: Type.Object({
             nome_completo: Type.String({ minLength: 6, maxLength: 87 }),
-            email: Type.String({ format: 'email', minLength: 8 }),
+            email: Type.String({ format: 'email', minLength: 8, maxLength: 254 }),
             senha: Type.String({ minLength: 8, maxLength: 87 }),
             cpf: Type.String({ 
                 pattern: "^(?:\\d{11}|\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2})$",

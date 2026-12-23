@@ -3,56 +3,24 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { Create_like } from "../src/routers/likes/like_create.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { USUARIO, bancoPlugin, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma = {
-  like: {
-    findUnique: async () => null,
-    create: async (data: any) => ({ id: "test-like-id", ...data.data }),
-    delete: async () => ({}),
-    count: async () => 1,
-  },
-  projeto: {
-    findUnique: async () => ({ id: VALID_UUID, userId: "other-user-id", titulo: "Test Project" }),
-  },
-  notification: {
-    create: async () => ({}),
-  },
-  $transaction: async (fn: any) => {
-    const ctx = {
-      like: {
-        findUnique: async () => null,
-        create: async (data: any) => ({ id: "test-like-id", ...data.data }),
-        delete: async () => ({}),
-        count: async () => 1,
-      },
-      projeto: {
-        findUnique: async () => ({ id: VALID_UUID, userId: "other-user-id", titulo: "Test Project" }),
-      },
-      notification: {
-        create: async () => ({}),
-      },
-    };
-    return fn(ctx);
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: USUARIO, email: "test@example.com" });
+  const outro = await criarUsuario();
+  await criarProjeto(outro.id, { id: VALID_UUID });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(Create_like, { prefix: "/api" });
@@ -68,7 +36,7 @@ describe("Likes Routes - POST /api/like/:projetoId", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });

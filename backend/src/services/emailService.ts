@@ -1,4 +1,5 @@
 import { sendEmail } from '../lib/email.js';
+import { resumoDoErro } from '../lib/erros.js';
 
 interface ConviteEmailData {
     emailDestinatario: string;
@@ -10,9 +11,16 @@ interface ConviteEmailData {
     projetoId: string;
 }
 
+const ENTIDADES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+function escaparHtml(texto: string): string {
+    return texto.replace(/[&<>"']/g, (c) => ENTIDADES[c]);
+}
+
+/** Nome, título, cargo e mensagem são escritos por usuários: sem escapar, dariam para forjar o conteúdo do e-mail. */
 function montarHtmlConvite(data: ConviteEmailData): string {
     const mensagemExtra = data.mensagem
-        ? `<p style="color:#555;margin-top:12px;">"${data.mensagem}"</p>`
+        ? `<p style="color:#555;margin-top:12px;">"${escaparHtml(data.mensagem)}"</p>`
         : '';
 
     return `
@@ -24,12 +32,12 @@ function montarHtmlConvite(data: ConviteEmailData): string {
 
         <div style="background:#f9f9f9;border-radius:8px;padding:24px;margin-top:20px;">
             <p style="color:#333;font-size:16px;">
-                <strong>${data.nomeRemetente}</strong> convidou você para colaborar no projeto:
+                <strong>${escaparHtml(data.nomeRemetente)}</strong> convidou você para colaborar no projeto:
             </p>
 
             <div style="background:white;border-left:4px solid #667eea;padding:12px 16px;margin:16px 0;border-radius:4px;">
-                <h2 style="margin:0;color:#333;font-size:18px;">${data.tituloProjeto}</h2>
-                <p style="margin:4px 0 0;color:#666;font-size:14px;">Cargo: <strong>${data.cargo}</strong></p>
+                <h2 style="margin:0;color:#333;font-size:18px;">${escaparHtml(data.tituloProjeto)}</h2>
+                <p style="margin:4px 0 0;color:#666;font-size:14px;">Cargo: <strong>${escaparHtml(data.cargo)}</strong></p>
             </div>
 
             ${mensagemExtra}
@@ -53,9 +61,9 @@ async function enviarConviteEmail(data: ConviteEmailData) {
         await sendEmail(data.emailDestinatario, subject, html);
         return true;
     } catch (error) {
-        console.error("Erro ao enviar email de convite:", error);
+        console.error("Erro ao enviar email de convite:", resumoDoErro(error));
         return false;
     }
 }
 
-export { enviarConviteEmail };
+export { enviarConviteEmail, montarHtmlConvite };

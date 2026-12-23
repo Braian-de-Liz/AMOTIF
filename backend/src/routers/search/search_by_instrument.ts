@@ -1,7 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { search_instrumento } from "../../schemas/search/search_by_instrument_schema.js";
-import type { Prisma } from '@prisma/client'
+import { and, arrayContains, desc, eq } from "drizzle-orm";
+import { contar, contem, instrumentosDoUsuario, seguidoPor, totalSeguidores } from "../../db/consultas.js";
+import { projeto, user } from "../../db/schema.js";
 
 const search_user_by_instruments: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,18 +13,8 @@ const search_user_by_instruments: FastifyPluginAsyncTypebox = async (Fastify) =>
         const { instrumento, query, limite, pagina } = request.query;
         const usuarioLogadoId = request.user.id;
 
-        const take = limite || 20;
-        const skip = ((pagina || 1) - 1) * take;
-
-        const where: Prisma.UserWhereInput = {};
-
-        if (instrumento) {
-            where.instrumentos = { has: instrumento };
-        }
-
-        if (query) {
-            where.nome_completo = { contains: query, mode: 'insensitive' };
-        }
+        const take = Math.min(Math.max(Math.trunc(limite || 20), 1), 100);
+        const paginaAtual = Math.min(Math.max(Math.trunc(pagina || 1), 1), 10_000);
 
         if (!instrumento && !query) {
             return reply.status(400).send({
@@ -31,41 +23,23 @@ const search_user_by_instruments: FastifyPluginAsyncTypebox = async (Fastify) =>
             });
         }
 
-        const usuarios = await Fastify.prisma.user.findMany({
-            where,
-            select: {
-                id: true,
-                nome_completo: true,
-                avatar_url: true,
-                instrumentos: true,
-                bio: true,
-                _count: {
-                    select: {
-                        seguidores: true,
-                        projetos_criados: true
-                    }
-                },
-                seguindo: {
-                    where: { followerId: usuarioLogadoId },
-                    select: { followingId: true }
-                }
-            },
-            take,
-            skip,
-            orderBy: {
-                createdAt: 'desc'
-            }
-        });
-
-        const resultados = usuarios.map(user => {
-            const { seguindo, ...rest } = user;
-            return {
-                ...rest,
-                isFollowing: user.id !== usuarioLogadoId
-                    ? (seguindo?.length ?? 0) > 0
-                    : false
-            };
-        });
+        const resultados = await Fastify.db.select({
+            id: user.id,
+            nome_completo: user.nome_completo,
+            avatar_url: user.avatar_url,
+            instrumentos: instrumentosDoUsuario,
+            bio: user.bio,
+            _count: { seguidores: totalSeguidores, projetos_criados: contar(projeto, eq(projeto.userId, user.id)) },
+            isFollowing: seguidoPor(usuarioLogadoId)
+        })
+            .from(user)
+            .where(and(
+                instrumento ? arrayContains(user.instrumentos, [instrumento]) : undefined,
+                query ? contem(user.nome_completo, query) : undefined
+            ))
+            .orderBy(desc(user.createdAt))
+            .limit(take)
+            .offset((paginaAtual - 1) * take);
 
         return reply.status(200).send({
             status: "sucesso",

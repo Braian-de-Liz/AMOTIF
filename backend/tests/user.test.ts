@@ -2,10 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
+import cookie from "@fastify/cookie";
 import swagger from "@fastify/swagger";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { User_register } from "../src/routers/user/cadastro.js";
 import { login_user } from "../src/routers/user/login.js";
 import { Deletar_user } from "../src/routers/user/delete_user.js";
@@ -15,24 +14,14 @@ import { Patch_bio } from "../src/routers/user/post_bio.js";
 import { Patch_Instrumentos } from "../src/routers/user/instrumentos.js";
 import { Recuperar_senha } from "../src/routers/user/forgot_password.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const OTHER_UUID = "223e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma = {
-  user: {
-    findFirst: async () => null,
-    findUnique: async () => null,
-    create: async (data: any) => ({ id: VALID_UUID, ...data.data }),
-    update: async (data: any) => ({ id: VALID_UUID, ...data.data }),
-    delete: async () => ({ id: VALID_UUID }),
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
@@ -40,7 +29,8 @@ async function buildApp(): Promise<FastifyInstance> {
   app.register(cors, { origin: true });
   app.register(swagger);
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(cookie);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(User_register, { prefix: "/api" });
@@ -390,40 +380,10 @@ describe("User Routes - Happy Paths", () => {
   });
 
   it("deve retornar 200 ao buscar dados de usuário existente", async () => {
-    const mockWithUser = {
-      ...mockPrisma,
-      user: {
-        ...mockPrisma.user,
-        findUnique: async () => ({
-          id: VALID_UUID,
-          nome_completo: "Test User",
-          email: "test@example.com",
-          bio: "Músico",
-          instrumentos: ["Guitarra", "Baixo"],
-          avatar_url: null,
-          createdAt: new Date(),
-        }),
-      },
-    };
-
-    const appCustom = Fastify();
-    appCustom.register(cors, { origin: true });
-    appCustom.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-    appCustom.register(
-      fp(async (fastify: FastifyInstance) => {
-        fastify.decorate("prisma", mockWithUser as unknown as PrismaClient);
-        fastify.decorate("notiType", notiTypeMock);
-      })
-    );
-    appCustom.setErrorHandler(globalErrorHandler);
-    appCustom.register(Get_user, { prefix: "/api" });
-    await appCustom.ready();
-
-    const customToken = appCustom.jwt.sign({ id: VALID_UUID, nome: "Test User", email: "test@example.com" });
-    const res = await appCustom.inject({
+    const res = await app.inject({
       method: "GET",
       url: `/api/usuario/${VALID_UUID}`,
-      headers: { Authorization: `Bearer ${customToken}` },
+      headers: { Authorization: `Bearer ${token}` },
     });
 
     expect(res.statusCode).toBe(200);
@@ -431,7 +391,6 @@ describe("User Routes - Happy Paths", () => {
     expect(body.status).toBe("sucesso");
     expect(body.usuario).toHaveProperty("nome_completo");
     expect(body.usuario).toHaveProperty("email");
-    await appCustom.close();
   });
 
   it("deve retornar 200 ao atualizar bio", async () => {

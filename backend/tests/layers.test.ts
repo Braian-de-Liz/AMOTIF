@@ -5,77 +5,36 @@ import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
 import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { create_Layer } from "../src/routers/layers/create_layer.js";
 import { delete_layer } from "../src/routers/layers/delete_layer.js";
 import { update_layer } from "../src/routers/layers/update_layers.js";
 import { patch_layer_status } from "../src/routers/layers/autorizar_layer.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { USUARIO, bancoPlugin, criarCamada, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma: any = {
-  $queryRaw: async () => [],
-  $transaction: async (arg: any) => (typeof arg === "function" ? arg(mockPrisma) : Promise.all(arg)),
-  camada: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) {
-        return {
-          id: VALID_UUID,
-          userId: "test-user-id",
-          projetoId: VALID_UUID,
-          esta_aprovada: false,
-          audio_url: audioUrlFor("test-user-id"),
-          versions: [],
-          currentVersionId: "version-id",
-          projeto: { userId: "test-user-id", id: VALID_UUID },
-        };
-      }
-      return null;
-    },
-    create: async (data: any) => ({ id: VALID_UUID, ...data.data, createdAt: new Date(), esta_aprovada: false, currentVersionId: "version-id" }),
-    update: async (data: any) => ({ id: VALID_UUID, ...data.data }),
-    delete: async () => ({ id: VALID_UUID }),
-  },
-  projeto: {
-    findUnique: async () => ({ id: VALID_UUID, userId: "test-user-id", titulo: "Test Project" }),
-  },
-  layerVersion: {
-    findFirst: async () => null,
-    create: async (data: any) => ({ id: "version-id", ...data.data, createdAt: new Date() }),
-    findUnique: async () => ({ id: "version-id", versionNumber: 1, camadaId: VALID_UUID, createdAt: new Date() }),
-  },
-  layerBranch: {
-    findFirst: async () => null,
-    count: async () => 0,
-    create: async (data: any) => ({ id: "branch-id", ...data.data, createdAt: new Date(), updatedAt: new Date(), baseVersion: { id: "version-id", versionNumber: 1, createdAt: new Date() }, headVersion: { id: "version-id", versionNumber: 1, createdAt: new Date() }, createdBy: { id: "test-user-id", nome_completo: "Test User", avatar_url: null } }),
-    findMany: async () => [],
-    deleteMany: async () => ({ count: 0 }),
-  },
-  notification: {
-    create: async () => ({}),
-  },
-  colaborador: {
-    findUnique: async () => null,
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+const storageFalso = fp(async (fastify: FastifyInstance) => {
   fastify.decorate("storage", {
     uploadAudio: async () => ({ fileUrl: "https://example.com/audio.mp3", path: "test/file.mp3" }),
     deleteAudio: async () => {},
-      signUrls: async (urls: string[]) => new Map(urls.map(u => [u, u])),
+    signUrls: async (urls: string[]) => new Map(urls.map(u => [u, u])),
   });
+});
+
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: USUARIO, email: "test@example.com" });
+  await criarProjeto(USUARIO, { id: VALID_UUID });
+  await criarCamada(VALID_UUID, USUARIO, { id: VALID_UUID, audio_url: audioUrlFor(USUARIO) });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
+  app.register(storageFalso);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(create_Layer, { prefix: "/api" });
@@ -94,7 +53,7 @@ describe("Layers Routes - POST /api/layer/:projetoId", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -110,7 +69,7 @@ describe("Layers Routes - POST /api/layer/:projetoId", () => {
       url: "/api/layer/nao-e-uuid",
       payload: {
         nome_trilha: "Guitarra Solo",
-        audio_url: audioUrlFor("test-user-id"),
+        audio_url: audioUrlFor(USUARIO),
         instrumento_tag: "Guitarra",
         delay_offset: 0,
         volume_padrao: 1.0,
@@ -144,7 +103,7 @@ describe("Layers Routes - POST /api/layer/:projetoId", () => {
       headers: { Authorization: `Bearer ${token}` },
       payload: {
         nome_trilha: "Guitarra Solo",
-        audio_url: audioUrlFor("test-user-id"),
+        audio_url: audioUrlFor(USUARIO),
         delay_offset: 0,
         volume_padrao: 1.0,
       },
@@ -161,7 +120,7 @@ describe("Layers Routes - DELETE /api/layer/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -198,7 +157,7 @@ describe("Layers Routes - PUT /api/layer/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -237,7 +196,7 @@ describe("Layers Routes - PATCH /api/layer/:layerId/status", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -276,7 +235,7 @@ describe("Layers Routes - Happy Paths", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -293,7 +252,7 @@ describe("Layers Routes - Happy Paths", () => {
       headers: { Authorization: `Bearer ${token}` },
       payload: {
         nome_trilha: "Guitarra Solo",
-        audio_url: audioUrlFor("test-user-id"),
+        audio_url: audioUrlFor(USUARIO),
         instrumento_tag: "Guitarra",
         delay_offset: 0,
         volume_padrao: 1.0,

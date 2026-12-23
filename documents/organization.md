@@ -38,7 +38,7 @@ export const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     schema: createProjectSchema,
   }, async (request, reply) => {
     const { titulo, genero, bpm } = request.body
-    const project = await Fastify.prisma.projeto.create({ data: { ... } })
+    const [project] = await Fastify.db.insert(projeto).values({ ... }).returning()
     return reply.status(201).send(project)
   })
 }
@@ -46,7 +46,7 @@ export const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
 ```
 
 Isso elimina a camada de Controller que apenas serviria como passagem de dados. 
-A lógica de negócio fica onde deve estar: na rota, com acesso direto ao Prisma.
+A lógica de negócio fica onde deve estar: na rota, com acesso direto ao banco.
 
 
 ## 2. Schema‑First Design (TypeBox + Fastify)
@@ -89,10 +89,9 @@ import { FastifyReply, FastifyRequest } from "fastify";
 
 async function verificar_dono_projeto(request: FastifyRequest, reply: FastifyReply) {
     const { projetoId } = request.params as { projetoId: string };
-    const projeto = await Fastify.prisma.projeto.findUnique({
-      where: { id: projetoId }
-    });
-    if (!projeto || projeto.userId !== request.user.id) {
+    const [encontrado] = await request.server.db.select({ userId: projeto.userId })
+      .from(projeto).where(eq(projeto.id, projetoId));
+    if (!encontrado || encontrado.userId !== request.user.id) {
       return reply.status(403).send({ error: 'Forbidden' })
     }
 }
@@ -114,7 +113,7 @@ Segurança: A verificação de permissão é centralizada, reduzindo o risco de 
 Em uma arquitetura MVC tradicional, teríamos:
 
 ```txt
-Controller → Service → Repository → Prisma
+Controller → Service → Repository → ORM
 ```
 
 Cada camada adiciona indireção e boilerplate. Muitas vezes, os services apenas repassam dados sem transformação significativa (pass‑through).
@@ -122,7 +121,7 @@ Cada camada adiciona indireção e boilerplate. Muitas vezes, os services apenas
 No AMOTIF, a estrutura é flat:
 
 ```txt
-Rota → Prisma (via Fastify.prisma)
+Rota → Drizzle (via Fastify.db)
 ```
 
 Menos arquivos: Não criamos dezenas de classes só para seguir um padrão.
@@ -205,7 +204,7 @@ src/
     verificar_colaborador.ts
     verificar_permissao.ts
   lib/
-    prisma.ts
+    db.ts
     upload.ts
     global_Error.ts
     refreshToken.ts
@@ -230,10 +229,10 @@ No AMOTIF, a primeira extração foi o `versionService.ts`:
 
 ```typescript
 // services/versionService.ts
-async function createNewVersion(prisma, camadaId, userId, data, mensagem?) {
-  const nextVersion = await getNextVersionNumber(prisma, camadaId);
-  const version = await prisma.layerVersion.create({ data: { ... } });
-  await prisma.camada.update({ where: { id: camadaId }, data: { currentVersionId: version.id } });
+async function createNewVersion(db, camadaId, userId, data, mensagem?) {
+  const nextVersion = await getNextVersionNumber(db, camadaId);
+  const [version] = await db.insert(layerVersion).values({ ... }).returning();
+  await db.update(camada).set({ currentVersionId: version.id }).where(eq(camada.id, camadaId));
   return version;
 }
 ```
@@ -242,7 +241,7 @@ Esse service é chamado tanto pelo `create_layer.ts` (versão inicial) quanto pe
 
 Critérios para extrair um service:
 - Lógica compartilhada entre 2+ rotas
-- Operações com múltiplas queries Prisma que formam uma unidade de negócio
+- Operações com múltiplas queries que formam uma unidade de negócio
 - Complexidade que compromete a legibilidade da rota
 
 Para a maioria das rotas (CRUD + verificações de permissão simples), a abordagem flat continua sendo a mais eficiente.
@@ -253,7 +252,7 @@ Para a maioria das rotas (CRUD + verificações de permissão simples), a aborda
 
 O `lib/global_Error.ts` implementa um handler de erros que mapeia automaticamente:
 
-- **Códigos Prisma** (P2000-P2034) → respostas HTTP apropriadas (400, 404, 409, 500, etc.)
+- **Códigos do PostgreSQL** (SQLSTATE) → respostas HTTP apropriadas (400, 404, 409, 500, etc.)
 - **Erros JWT** (token ausente, inválido, expirado) → 401
 - **Erros de validação Fastify** → 400 com detalhes do campo
 - **Erros de conexão com o banco** → 503 com mensagem amigável
@@ -292,7 +291,7 @@ A arquitetura do AMOTIF prova que é possível construir um backend robusto e es
 1. **Plugins do Fastify** substituem Controllers e Middlewares
 2. **TypeBox schemas** substituem validação manual
 3. **Hooks reutilizáveis** centralizam autorização
-4. **Acesso direto ao Prisma** elimina a camada de Repository
+4. **Acesso direto ao banco** elimina a camada de Repository
 5. **Services apenas quando necessário** — não como regra
 
 O resultado é uma base de código com **menos arquivos**, **menos boilerplate**, **mais performance** e **facilidade de manutenção**.

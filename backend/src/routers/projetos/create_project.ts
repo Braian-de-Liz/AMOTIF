@@ -3,6 +3,10 @@ import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { schema_post_project } from "../../schemas/projetos/creat_project_schema.js";
 import { isOwnedAudioUrl, normalizeAudioUrl } from "../../lib/storage_path.js";
 import { audioSigner } from "../../lib/signed_urls.js";
+import { eq } from "drizzle-orm";
+import { primeiroOu404 } from "../../db/consultas.js";
+import { follows, notification, projeto } from "../../db/schema.js";
+import { resumoDoErro } from "../../lib/erros.js";
 
 const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -21,41 +25,31 @@ const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const novo_projeto = await Fastify.prisma.projeto.create({
-            data: {
-                titulo,
-                genero,
-                bpm,
-                audio_guia,
-                audio_metadata: audio_metadata ?? undefined,
-                descricao,
-                escala,
-                userId: userId
-            }
-        });
+        const novo_projeto = await primeiroOu404(
+            Fastify.db.insert(projeto)
+                .values({ titulo, genero, bpm, audio_guia, audio_metadata, descricao, escala, userId })
+                .returning()
+        );
 
         void (async () => {
             try {
-                const seguidores = await Fastify.prisma.follows.findMany({
-                    where: { followingId: userId },
-                    select: { followerId: true }
-                });
+                const seguidores = await Fastify.db.select({ followerId: follows.followerId })
+                    .from(follows)
+                    .where(eq(follows.followingId, userId));
 
                 if (seguidores.length > 0) {
                     const notificationsData = seguidores.map((f) => ({
                         userId: f.followerId,
                         actorId: userId,
                         projetoId: novo_projeto.id,
-                        tipo: Fastify.notiType.PROJECT_RELEASED,
+                        tipo: "PROJECT_RELEASED" as const,
                         mensagem: `${request.user.nome} lançou um novo projeto de ${genero}: "${titulo}"!`
                     }));
 
-                    await Fastify.prisma.notification.createMany({
-                        data: notificationsData
-                    });
+                    await Fastify.db.insert(notification).values(notificationsData);
                 }
             } catch (notifErr) {
-                Fastify.log.error("Falha ao notificar seguidores: " + notifErr);
+                Fastify.log.error("Falha ao notificar seguidores: " + resumoDoErro(notifErr));
             }
         })();
 

@@ -3,55 +3,35 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { read_notification } from "../src/routers/notification/read_notification.js";
 import { list_user_invites } from "../src/routers/colaboration/list_user_invites.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarProjeto, criarUsuario, db, limparBanco } from "./helpers/banco.js";
+import * as t from "../src/db/schema.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const OTHER_UUID = "223e4567-e89b-12d3-a456-426614174001";
 
-const mockPrisma = {
-  notification: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) {
-        return { id: VALID_UUID, userId: VALID_UUID, lida: false };
-      }
-      return null;
-    },
-    update: async (args: any) => ({ id: args.where.id, ...args.data }),
-  },
-  convite: {
-    findMany: async () => [
-      {
-        id: VALID_UUID,
-        projetoId: VALID_UUID,
-        remetenteId: OTHER_UUID,
-        email_destinatario: "test@example.com",
-        cargo: "membro",
-        mensagem: "Venha tocar conosco!",
-        token_convite: "token-123",
-        expira_em: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        createdAt: new Date(),
-        projeto: { id: VALID_UUID, titulo: "Projeto Teste" },
-        remetente: { id: OTHER_UUID, nome_completo: "Outro User" },
-      },
-    ],
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await criarUsuario({ id: OTHER_UUID, nome_completo: "Outro User" });
+  await criarProjeto(OTHER_UUID, { id: VALID_UUID });
+  await db.insert(t.notification).values({ id: VALID_UUID, userId: VALID_UUID, tipo: "NEW_LIKE", mensagem: "oi" });
+  await db.insert(t.convite).values({
+    projetoId: VALID_UUID,
+    remetenteId: OTHER_UUID,
+    email_destinatario: "test@example.com",
+    mensagem: "Venha tocar conosco!",
+    expira_em: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(read_notification, { prefix: "/api" });

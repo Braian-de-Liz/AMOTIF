@@ -1,58 +1,56 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { listar_sugestoes_schema } from "../../schemas/sugestoes/listar_sugestoes.schema.js";
+import { and, desc, eq, lt } from "drizzle-orm";
+import { autorResumo, primeiro } from "../../db/consultas.js";
+import { projeto, sugestao, user } from "../../db/schema.js";
+import { lerCursorData, lerLimite, paginar } from "../../lib/paginacao.js";
 
 const listar_sugestoes: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
 
     Fastify.get("/projetos/:id/sugestoes", listar_sugestoes_schema, async (request, reply) => {
         const { id: projetoId } = request.params;
-        const { status, cursor, limit: rawLimit } = request.query as { status?: string; cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const { status } = request.query;
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorData(request.query.cursor);
 
-        const projeto = await Fastify.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: { id: true, deletedAt: true }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ deletedAt: projeto.deletedAt }).from(projeto).where(eq(projeto.id, projetoId))
+        );
 
-        if (!projeto || projeto.deletedAt) {
+        if (!alvo || alvo.deletedAt) {
             return reply.status(404).send({
                 status: "error",
                 mensagem: "Projeto não encontrado"
             });
         }
 
-        const where: Record<string, unknown> = { projetoId };
-        if (status) {
-            where.status = status;
-        }
-        if (cursor) {
-            where.createdAt = { lt: new Date(cursor) };
-        }
+        const sugestoes = await Fastify.db.select({
+            id: sugestao.id,
+            titulo: sugestao.titulo,
+            descricao: sugestao.descricao,
+            status: sugestao.status,
+            autor: autorResumo,
+            createdAt: sugestao.createdAt,
+            updatedAt: sugestao.updatedAt
+        })
+            .from(sugestao)
+            .innerJoin(user, eq(user.id, sugestao.autorId))
+            .where(and(
+                eq(sugestao.projetoId, projetoId),
+                status && eq(sugestao.status, status),
+                cursor && lt(sugestao.createdAt, cursor)
+            ))
+            .orderBy(desc(sugestao.createdAt))
+            .limit(limit + 1);
 
-        const sugestoes = await Fastify.prisma.sugestao.findMany({
-            where,
-            include: {
-                autor: {
-                    select: {
-                        id: true,
-                        nome_completo: true,
-                        avatar_url: true
-                    }
-                }
-            },
-            orderBy: { createdAt: 'desc' },
-            take: limit + 1
-        });
-
-        const hasMore = sugestoes.length > limit;
-        const items = hasMore ? sugestoes.slice(0, limit) : sugestoes;
-        const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
+        const { itens, nextCursor } = paginar(sugestoes, limit, (linha) => linha.createdAt.toISOString());
 
         return reply.status(200).send({
             status: "success",
             mensagem: "Sugestões listadas com sucesso",
-            sugestoes: items.map(s => ({
+            sugestoes: itens.map(s => ({
                 id: s.id,
                 titulo: s.titulo,
                 descricao: s.descricao,

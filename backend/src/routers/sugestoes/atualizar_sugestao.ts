@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { atualizar_sugestao_schema } from "../../schemas/sugestoes/atualizar_sugestao.schema.js";
+import { eq } from "drizzle-orm";
+import { primeiro, primeiroOu404 } from "../../db/consultas.js";
+import { projeto, sugestao } from "../../db/schema.js";
 
 const atualizar_sugestao: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,33 +13,30 @@ const atualizar_sugestao: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id: sugestaoId } = request.params;
         const { status } = request.body;
 
-        const sugestao = await Fastify.prisma.sugestao.findUnique({
-            where: { id: sugestaoId },
-            include: {
-                projeto: {
-                    select: { userId: true }
-                }
-            }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ autorId: sugestao.autorId, donoId: projeto.userId })
+                .from(sugestao)
+                .innerJoin(projeto, eq(projeto.id, sugestao.projetoId))
+                .where(eq(sugestao.id, sugestaoId))
+        );
 
-        if (!sugestao) {
+        if (!alvo) {
             return reply.status(404).send({
                 status: "error",
                 mensagem: "Sugestão não encontrada"
             });
         }
 
-        if (sugestao.projeto.userId !== userId) {
+        if (alvo.donoId !== userId) {
             return reply.status(403).send({
                 status: "error",
                 mensagem: "Apenas o dono do projeto pode alterar o status da sugestão"
             });
         }
 
-        const atualizada = await Fastify.prisma.sugestao.update({
-            where: { id: sugestaoId },
-            data: { status }
-        });
+        const atualizada = await primeiroOu404(
+            Fastify.db.update(sugestao).set({ status }).where(eq(sugestao.id, sugestaoId)).returning()
+        );
 
         return reply.status(200).send({
             status: "success",

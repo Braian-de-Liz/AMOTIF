@@ -10,7 +10,7 @@ const Schema_del_user = {
             id: Type.String({ format: 'uuid' })
         }),
         body: Type.Object({
-            senha: Type.String({ minLength: 8 })
+            senha: Type.String({ minLength: 8, maxLength: 128 })
         }),
         response: {
             202: Type.Object({

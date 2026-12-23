@@ -1,2 +1,0 @@
--- This migration was already applied via 20260603000000_add_composite_indexes.
--- No-op: the RefreshToken table already exists.

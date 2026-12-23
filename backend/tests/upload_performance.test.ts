@@ -4,13 +4,10 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
-import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
-import { PrismaClient } from "@prisma/client";
-import { Upload_Service } from "../src/lib/upload.js";
+import { MAX_FILE_SIZE, Upload_Service } from "../src/lib/upload.js";
 import { upload_audio } from "../src/routers/upload/upload_point.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -37,22 +34,6 @@ function mockSupabaseFetch() {
     }, { preconnect: async () => {} }) as unknown as typeof globalThis.fetch;
 }
 
-const mockPrisma = {
-    user: {
-        findUnique: async () => ({
-            id: "test-user-id",
-            nome: "Test User",
-            email: "test@test.com",
-            senha: "$argon2id$v=19$m=32768,t=2,p=1$test$testhash",
-        }),
-    },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-    fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-    fastify.decorate("notiType", notiTypeMock);
-});
-
 async function buildApp(): Promise<FastifyInstance> {
     const app = Fastify();
 
@@ -61,8 +42,7 @@ async function buildApp(): Promise<FastifyInstance> {
         secret: "test-secret-key-for-jwt-signing",
         sign: { expiresIn: "2d" },
     });
-    await app.register(multipart, { limits: { fileSize: 40 * 1024 * 1024 } });
-    await app.register(prismaPlugin);
+    await app.register(multipart, { limits: { fileSize: MAX_FILE_SIZE } });
     app.setErrorHandler(globalErrorHandler);
     await app.register(Upload_Service);
     app.register(upload_audio, { prefix: "/api" });
@@ -73,6 +53,8 @@ async function buildApp(): Promise<FastifyInstance> {
 function buildMultipartBody(audioSizeKB: number = 100, filename: string = "test-audio.mp3", ct: string = "audio/mpeg") {
     const boundary = "----PerfBoundary12345";
     const audioData = Buffer.alloc(audioSizeKB * 1024, 0x41);
+    audioData.write("ID3"); // o upload confere a assinatura do arquivo
+    audioData.write("ID3");
     const header = Buffer.from(
         `--${boundary}\r\n` +
         `Content-Disposition: form-data; name="audio"; filename="${filename}"\r\n` +
@@ -252,9 +234,9 @@ describe("Upload Concorrencia - POST /api/upload (autocannon + Mocked Supabase)"
     );
 
     test(
-        "Upload 41MB - deve retornar 413 (limite 40MB)",
+        "Upload acima do limite deve retornar 413",
         async () => {
-            const { body, contentType } = buildMultipartBody(41 * 1024);
+            const { body, contentType } = buildMultipartBody(MAX_FILE_SIZE / 1024 + 1024);
 
             const res = await app.inject({
                 method: "POST",

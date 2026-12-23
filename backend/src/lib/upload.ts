@@ -2,6 +2,7 @@ import fp from "fastify-plugin";
 import type { FastifyPluginAsync } from "fastify";
 import type { MultipartFile } from "@fastify/multipart";
 import { safeExtractPath, isSafePath } from "./storage_path.js";
+import { separarInicio, temAssinaturaDeAudio } from "./assinatura_audio.js";
 import { createUrlSigner, type UrlSigner } from "./signed_urls.js";
 
 const ALLOWED_CONTENT_TYPES: Record<string, boolean> = {
@@ -119,6 +120,13 @@ const Upload_Service: FastifyPluginAsync = fp(async (Fastify) => {
                 throw new UploadError(415, "Tipo de arquivo não permitido. Use: MP3, WAV, OGG, FLAC, AAC");
             }
 
+            // O tipo informado vem do cliente; os primeiros bytes mostram o que o arquivo realmente é.
+            const { inicio, corpo, descartar } = await separarInicio(file.file);
+            if (!temAssinaturaDeAudio(inicio)) {
+                await descartar();
+                throw new UploadError(415, "O arquivo enviado não é um áudio válido. Use: MP3, WAV, OGG, FLAC, AAC");
+            }
+
             const ext = resolveSafeExtension(file.filename, contentType);
 
             const fileId = crypto.randomUUID();
@@ -145,7 +153,7 @@ const Upload_Service: FastifyPluginAsync = fp(async (Fastify) => {
                         "duplex": "half",
                         "x-upsert": "true",
                     },
-                    body: file.file as unknown as ReadableStream,
+                    body: corpo as unknown as ReadableStream,
                 });
             } catch (err) {
                 if (file.file.truncated || isFileTooLargeError(err)) {

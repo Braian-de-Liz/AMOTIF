@@ -80,8 +80,8 @@ A arquitetura interna segue o modelo de plugins do Fastify, onde cada dominio e 
 O trafego de audio segue um caminho otimizado:
 
 1. **Upload:** O frontend envia o binario via `multipart/form-data` para o endpoint `POST /upload`.
-2. **Streaming:** A API valida o tamanho (maximo 40MB) e transmite via streaming para o Supabase Storage.
-3. **Persistencia:** Apos o sucesso, a URL final e vinculada a Layer no banco de dados via Prisma.
+2. **Streaming:** A API valida o tamanho (maximo 50MB) e a assinatura do arquivo, e transmite via streaming para o Supabase Storage.
+3. **Persistencia:** Apos o sucesso, a URL final e vinculada a Layer no banco de dados via Drizzle.
 
 Detalhes: [documents/Architecture.md](./documents/Architecture.md)
 
@@ -101,7 +101,7 @@ curl -X POST -H "x-cleanup-secret: $CLEANUP_SECRET" https://<host>/api/cleanup
 |--------------------|----------------------------------|------------------------------------------------------------------|
 | Backend API        | Fastify v5 + Bun                 | API REST com validacao JIT, plugins encapsulados e upload        |
 | Banco de Dados     | PostgreSQL (Neon)                | Persistencia relacional com branching serverless                 |
-| ORM                | Prisma v7                        | Type-safe access layer com migrations versionadas                |
+| ORM                | Drizzle ORM                      | Consultas SQL tipadas com migrations versionadas                 |
 | Validacao          | TypeBox                          | Schemas executaveis com geracao automatica de tipos              |
 | Frontend           | React 19 + Vite + TypeScript     | Interface com React Compiler e CSS modular                       |
 | Armazenamento      | Supabase Storage                 | Entrega global de arquivos binarios                              |
@@ -111,7 +111,7 @@ curl -X POST -H "x-cleanup-secret: $CLEANUP_SECRET" https://<host>/api/cleanup
 
 - **Fastify:** Framework mais rapido do ecossistema Node.js (~45k req/s vs ~15k do Express). Validacao nativa de schemas com performance minima.
 - **Bun:** Startup em ~50ms (vs ~200ms do Node.js), throughput HTTP de ~50k req/s, consumo base de ~30MB de memoria. Compativel com todo o ecossistema Node.js.
-- **Prisma:** Type-safe database access em TypeScript. Se amanha mudar do Neon para outro provider, o codigo e quase o mesmo.
+- **Drizzle:** Consultas tipadas e proximas do SQL, sem engine nem etapa de geracao de cliente. Usa o `Bun.sql`, cliente PostgreSQL nativo do Bun, entao funciona com qualquer PostgreSQL. O pacote `pg` e so de desenvolvimento, para o `db:studio`.
 - **TypeBox:** Garante que o usuario nao envie um "texto" onde deveria ser um "CPF". Type-safety em runtime com schemas reutilizaveis.
 - **Supabase Storage:** O banco de dados (Neon) guarda o link, o Supabase guarda o arquivo fisico. Melhor forma de manter custo zero.
 
@@ -155,9 +155,9 @@ Camada independente de audio:
 
 ### Fastify-native vs MVC Tradicional
 
-A aplicacao nao utiliza o padrao MVC com camadas de Controllers, Services e Repositories. A estrutura e flat: cada rota e um plugin Fastify que acessa o Prisma diretamente. Hooks reutilizaveis cuidam de autenticacao e autorizacao.
+A aplicacao nao utiliza o padrao MVC com camadas de Controllers, Services e Repositories. A estrutura e flat: cada rota e um plugin Fastify que acessa o banco diretamente (`Fastify.db`). Hooks reutilizaveis cuidam de autenticacao e autorizacao.
 
-Em uma estrutura MVC tradicional, a requisicao percorre Controller -> Service -> Repository -> Prisma. No AMOTIF: Rota -> Prisma.
+Em uma estrutura MVC tradicional, a requisicao percorre Controller -> Service -> Repository -> ORM. No AMOTIF: Rota -> Drizzle.
 
 Detalhes: [documents/organization.md](./documents/organization.md)
 
@@ -186,7 +186,8 @@ AMOTIF/
 │   ├── src/
 │   │   ├── server.ts              # Entrypoint do servidor
 │   │   ├── hooks/                 # Middlewares (JWT, verificacao de dono)
-│   │   ├── lib/                   # Prisma client, error handler global
+│   │   ├── db/                    # Schema do Drizzle e consultas reutilizadas
+│   │   ├── lib/                   # Conexao com o banco, sessao, senha, error handler global
 │   │   ├── routers/               # Rotas por dominio
 │   │   │   ├── user/              # Cadastro, login, perfil, instrumentos
 │   │   │   ├── projetos/          # CRUD, feed, mural, favoritos
@@ -198,9 +199,8 @@ AMOTIF/
 │   │   │   ├── search/            # Busca por usuarios e projetos
 │   │   │   └── health/            # Health check e benchmark
 │   │   └── schemas/               # Definicoes TypeBox por dominio
-│   ├── prisma/
-│   │   ├── schema.prisma          # Modelo de dados
-│   │   └── migrations/            # Migrations versionadas
+│   ├── drizzle/                   # Migrations versionadas (SQL)
+│   ├── scripts/                   # Baseline do banco e manutencao de CPFs
 │   └── tests/                     # Testes de integracao (Bun test)
 ├── frontend/
 │   ├── src/
@@ -232,6 +232,8 @@ Requisitos: [Bun](https://bun.sh). Instale as dependencias com `bun run itl` na 
 | `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_BUCKET` | sim | Storage de audio |
 | `STATE_APP` | nao | `DEV` desativa cookies `secure`, rate limit e proxy confiavel |
 | `CLEANUP_SECRET` | nao | Habilita `POST /api/cleanup` |
+| `CORS_ORIGINS` | nao | Origens extras do frontend, separadas por virgula. `http://localhost:5173` so e aceito fora de producao |
+| `TRUST_PROXY` | nao | Proxy confiavel para descobrir o IP do cliente: `true`, `false` ou o numero de proxies. Padrao: `true` em producao |
 
 O servidor nao sobe se `JWT_PASSWORD`, `COOKIE_SECRET`, `CPF_ENCRYPTION_KEY` ou `CPF_INDEX_SECRET` estiverem ausentes.
 
@@ -240,10 +242,35 @@ O servidor nao sobe se `JWT_PASSWORD`, `COOKIE_SECRET`, `CPF_ENCRYPTION_KEY` ou 
 ```bash
 cd backend  && bun run dev      # API em http://localhost:3333
 cd frontend && bun run dev      # App em http://localhost:5173
-cd backend  && bun run teste    # Testes do backend (Prisma mockado)
+cd backend  && bun run teste    # Testes do backend (Postgres em memoria, PGlite)
 cd backend  && bun run check    # Checagem de tipos
 cd frontend && bun run test     # Testes do frontend
 ```
+
+### Banco de dados
+
+O modelo fica em `backend/src/db/schema.ts` e as migrations em `backend/drizzle/`.
+
+```bash
+cd backend
+bun run db:generate    # Gera uma migration a partir das mudancas no schema.ts
+bun run db:migrate     # Aplica as migrations pendentes no banco de DATABASE_URL
+bun run db:studio      # Abre o Drizzle Studio
+```
+
+Um banco vazio precisa apenas de `bun run db:migrate`. Um banco criado na epoca do Prisma ja tem as tabelas, entao a primeira migration deve ser registrada sem ser executada. Faca um backup e rode uma unica vez, com os comandos nesta ordem:
+
+```bash
+bun run db:baseline              # So compara o banco com o schema esperado, nao grava nada
+bun run db:baseline --aplicar    # Registra a migration 0000 como ja aplicada
+bun run db:migrate               # Aplica as seguintes (a 0001 troca refresh tokens por hashes)
+bun run cpf:reencrypt:dry        # Mostra CPFs antigos a normalizar e contas duplicadas, sem gravar
+bun run cpf:reencrypt            # Grava a normalizacao
+```
+
+Se o `db:baseline` acusar algo que impede a troca, o banco esta atrasado: aplique as migrations do Prisma que faltam a partir da branch `main` (`bunx prisma migrate deploy`) e repita. Os comandos de CPF precisam das mesmas chaves (`CPF_ENCRYPTION_KEY`, `CPF_INDEX_SECRET`) do servidor de producao. Contas duplicadas sao apenas listadas.
+
+A 0001 deve ser aplicada junto com o deploy do codigo que usa Drizzle: a versao antiga nao reconhece os tokens em hash.
 
 ### Sessao
 

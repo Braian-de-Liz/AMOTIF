@@ -70,52 +70,36 @@ const version_commit_route: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { mensagem, tag } = request.body;
         const userId = request.user.id;
 
-        try {
-            const versao = await createManualVersion(Fastify.prisma, id, userId, { mensagem, tag });
+        const versao = await createManualVersion(Fastify.db, id, userId, { mensagem, tag });
 
-            return reply.status(201).send({
-                status: "sucesso",
-                mensagem: `Versão ${versao.versionNumber} criada com sucesso`,
-                versao: {
-                    id: versao.id,
-                    versionNumber: versao.versionNumber,
-                    mensagem: versao.mensagem,
-                    tag: versao.tag,
-                    createdAt: versao.createdAt.toISOString()
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao criar versão";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(201).send({
+            status: "sucesso",
+            mensagem: `Versão ${versao.versionNumber} criada com sucesso`,
+            versao: {
+                id: versao.id,
+                versionNumber: versao.versionNumber,
+                mensagem: versao.mensagem,
+                tag: versao.tag,
+                createdAt: versao.createdAt.toISOString()
+            }
+        });
     });
 
     Fastify.patch("/layer/:id/versions/:versionId/tag", update_version_tag_schema, async (request, reply) => {
         const { id, versionId } = request.params;
         const { tag } = request.body;
 
-        try {
-            const versao = await updateVersionTag(Fastify.prisma, id, versionId, tag);
+        const versao = await updateVersionTag(Fastify.db, id, versionId, tag);
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: tag ? `Tag "${tag}" adicionada à versão ${versao.versionNumber}` : `Tag removida da versão ${versao.versionNumber}`,
-                versao: {
-                    id: versao.id,
-                    versionNumber: versao.versionNumber,
-                    tag: versao.tag
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao atualizar tag";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: tag ? `Tag "${tag}" adicionada à versão ${versao.versionNumber}` : `Tag removida da versão ${versao.versionNumber}`,
+            versao: {
+                id: versao.id,
+                versionNumber: versao.versionNumber,
+                tag: versao.tag
+            }
+        });
     });
 };
 

@@ -1,31 +1,51 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
-import { Prisma } from "@prisma/client";
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import {
     preview_invite_link_schema,
     entrar_invite_link_schema
 } from "../../schemas/colaboration/invite_link.schema.js";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { primeiro } from "../../db/consultas.js";
+import { colaborador, conviteLink, projeto, user } from "../../db/schema.js";
+import { eDuplicado, ErroHttp } from "../../lib/erros.js";
 
-class LinkEsgotadoError extends Error { }
-class JaColaboradorError extends Error { }
+const LINK_ESGOTADO = "Este link de convite expirou ou atingiu o limite de usos.";
+const JA_COLABORADOR = "Você já é colaborador deste projeto.";
 
 const join_by_link: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
 
     async function buscarLinkValido(token: string) {
-        const link = await Fastify.prisma.conviteLink.findUnique({
-            where: { token },
-            include: {
-                projeto: { select: { id: true, titulo: true, genero: true, userId: true, deletedAt: true } },
-                criadoPor: { select: { nome_completo: true } }
-            }
-        });
+        const link = await primeiro(
+            Fastify.db.select({
+                id: conviteLink.id,
+                projetoId: conviteLink.projetoId,
+                cargo: conviteLink.cargo,
+                papel: conviteLink.papel,
+                max_usos: conviteLink.max_usos,
+                usos: conviteLink.usos,
+                expira_em: conviteLink.expira_em,
+                revogadoEm: conviteLink.revogadoEm,
+                projeto: {
+                    id: projeto.id,
+                    titulo: projeto.titulo,
+                    genero: projeto.genero,
+                    userId: projeto.userId,
+                    deletedAt: projeto.deletedAt
+                },
+                criadoPor: { nome_completo: user.nome_completo }
+            })
+                .from(conviteLink)
+                .innerJoin(projeto, eq(projeto.id, conviteLink.projetoId))
+                .innerJoin(user, eq(user.id, conviteLink.criadoPorId))
+                .where(eq(conviteLink.token, token))
+        );
 
         if (!link || link.revogadoEm || link.projeto.deletedAt) {
             return { erro: { codigo: 404 as const, mensagem: "Link de convite não encontrado." } };
         }
         if (link.expira_em <= new Date() || link.usos >= link.max_usos) {
-            return { erro: { codigo: 410 as const, mensagem: "Este link de convite expirou ou atingiu o limite de usos." } };
+            return { erro: { codigo: 410 as const, mensagem: LINK_ESGOTADO } };
         }
         return { link };
     }
@@ -57,41 +77,36 @@ const join_by_link: FastifyPluginAsyncTypebox = async (Fastify) => {
         }
 
         try {
-            await Fastify.prisma.$transaction(async (tx) => {
-                const jaColaborador = await tx.colaborador.findUnique({
-                    where: { userId_projetoId: { userId, projetoId: link.projetoId } }
-                });
-                if (jaColaborador) throw new JaColaboradorError();
+            await Fastify.db.transaction(async (tx) => {
+                const jaColaborador = await primeiro(
+                    tx.select({ id: colaborador.id })
+                        .from(colaborador)
+                        .where(and(eq(colaborador.userId, userId), eq(colaborador.projetoId, link.projetoId)))
+                );
+                if (jaColaborador) throw new ErroHttp(409, JA_COLABORADOR);
 
                 // O incremento condicional garante que dois acessos simultâneos não passem do limite.
-                const { count } = await tx.conviteLink.updateMany({
-                    where: {
-                        id: link.id,
-                        revogadoEm: null,
-                        expira_em: { gt: new Date() },
-                        usos: { lt: link.max_usos }
-                    },
-                    data: { usos: { increment: 1 } }
-                });
-                if (count === 0) throw new LinkEsgotadoError();
+                const consumido = await tx.update(conviteLink)
+                    .set({ usos: sql`${conviteLink.usos} + 1` })
+                    .where(and(
+                        eq(conviteLink.id, link.id),
+                        isNull(conviteLink.revogadoEm),
+                        gt(conviteLink.expira_em, new Date()),
+                        lt(conviteLink.usos, conviteLink.max_usos)
+                    ))
+                    .returning({ id: conviteLink.id });
+                if (consumido.length === 0) throw new ErroHttp(410, LINK_ESGOTADO);
 
-                await tx.colaborador.create({
-                    data: { userId, projetoId: link.projetoId, cargo: link.cargo, papel: link.papel }
+                await tx.insert(colaborador).values({
+                    userId,
+                    projetoId: link.projetoId,
+                    cargo: link.cargo,
+                    papel: link.papel
                 });
             });
         } catch (err) {
-            // P2002: clique duplo — outra requisição do mesmo usuário criou o colaborador primeiro.
-            const duplicado = err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
-            if (err instanceof JaColaboradorError || duplicado) {
-                return reply.status(409).send({ status: "erro", mensagem: "Você já é colaborador deste projeto." });
-            }
-            if (err instanceof LinkEsgotadoError) {
-                return reply.status(410).send({
-                    status: "erro",
-                    mensagem: "Este link de convite expirou ou atingiu o limite de usos."
-                });
-            }
-            throw err;
+            // Clique duplo: outra requisição do mesmo usuário criou o colaborador primeiro.
+            throw eDuplicado(err) ? new ErroHttp(409, JA_COLABORADOR) : err;
         }
 
         return reply.status(201).send({

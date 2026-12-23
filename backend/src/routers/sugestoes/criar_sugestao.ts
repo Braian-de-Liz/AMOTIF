@@ -1,6 +1,9 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { criar_sugestao_schema } from "../../schemas/sugestoes/criar_sugestao.schema.js";
+import { eq } from "drizzle-orm";
+import { autorResumo, primeiro, primeiroOu404 } from "../../db/consultas.js";
+import { projeto, sugestao, user } from "../../db/schema.js";
 
 const criar_sugestao: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,46 +13,33 @@ const criar_sugestao: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id: projetoId } = request.params;
         const { titulo, descricao } = request.body;
 
-        const projeto = await Fastify.prisma.projeto.findUnique({
-            where: { id: projetoId },
-            select: { id: true, deletedAt: true }
-        });
+        const alvo = await primeiro(
+            Fastify.db.select({ deletedAt: projeto.deletedAt }).from(projeto).where(eq(projeto.id, projetoId))
+        );
 
-        if (!projeto || projeto.deletedAt) {
+        if (!alvo || alvo.deletedAt) {
             return reply.status(404).send({
                 status: "error",
                 mensagem: "Projeto não encontrado"
             });
         }
 
-        const sugestao = await Fastify.prisma.sugestao.create({
-            data: {
-                titulo,
-                descricao,
-                projetoId,
-                autorId
-            },
-            include: {
-                autor: {
-                    select: {
-                        id: true,
-                        nome_completo: true,
-                        avatar_url: true
-                    }
-                }
-            }
-        });
+        const nova = await primeiroOu404(
+            Fastify.db.insert(sugestao).values({ titulo, descricao, projetoId, autorId }).returning()
+        );
+
+        const autor = await primeiroOu404(Fastify.db.select(autorResumo).from(user).where(eq(user.id, autorId)));
 
         return reply.status(201).send({
             status: "success",
             mensagem: "Sugestão criada com sucesso",
             sugestao: {
-                id: sugestao.id,
-                titulo: sugestao.titulo,
-                descricao: sugestao.descricao,
-                status: sugestao.status,
-                autor: sugestao.autor,
-                criado_em: sugestao.createdAt.toISOString()
+                id: nova.id,
+                titulo: nova.titulo,
+                descricao: nova.descricao,
+                status: nova.status,
+                autor,
+                criado_em: nova.createdAt.toISOString()
             }
         });
     });

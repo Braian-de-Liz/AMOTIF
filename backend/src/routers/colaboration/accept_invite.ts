@@ -2,6 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { aceitar_convite_schema } from "../../schemas/colaboration/accept_invite.schema.js";
 import { normalizarEmail } from "../../lib/normalizar_email.js";
+import { and, eq } from "drizzle-orm";
+import { primeiro, primeiroOu404 } from "../../db/consultas.js";
+import { colaborador, convite } from "../../db/schema.js";
 
 const Accept_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -11,12 +14,11 @@ const Accept_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { token_convite } = request.body;
         const userId = request.user.id;
 
-        const conviteExistente = await Fastify.prisma.convite.findFirst({
-            where: {
-                token_convite,
-                projetoId
-            }
-        });
+        const conviteExistente = await primeiro(
+            Fastify.db.select()
+                .from(convite)
+                .where(and(eq(convite.token_convite, token_convite), eq(convite.projetoId, projetoId)))
+        );
 
         if (!conviteExistente) {
             return reply.status(404).send({
@@ -39,11 +41,11 @@ const Accept_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const jaColaborador = await Fastify.prisma.colaborador.findUnique({
-            where: {
-                userId_projetoId: { userId, projetoId }
-            }
-        });
+        const jaColaborador = await primeiro(
+            Fastify.db.select({ id: colaborador.id })
+                .from(colaborador)
+                .where(and(eq(colaborador.userId, userId), eq(colaborador.projetoId, projetoId)))
+        );
 
         if (jaColaborador) {
             return reply.status(409).send({
@@ -52,19 +54,19 @@ const Accept_invite: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        await Fastify.prisma.$transaction([
-            Fastify.prisma.colaborador.create({
-                data: {
-                    userId: userId,
-                    projetoId: projetoId,
-                    cargo: conviteExistente.cargo,
-                    papel: conviteExistente.papel
-                }
-            }),
-            Fastify.prisma.convite.delete({
-                where: { id: conviteExistente.id }
-            })
-        ]);
+        await Fastify.db.transaction(async (tx) => {
+            // Apagar primeiro garante uso único: numa corrida, a segunda requisição não encontra mais o convite.
+            await primeiroOu404(
+                tx.delete(convite).where(eq(convite.id, conviteExistente.id)).returning({ id: convite.id }),
+                'Convite não encontrado para este projeto'
+            );
+            await tx.insert(colaborador).values({
+                userId,
+                projetoId,
+                cargo: conviteExistente.cargo,
+                papel: conviteExistente.papel
+            });
+        });
 
         return reply.status(201).send({
             status: 'sucesso',

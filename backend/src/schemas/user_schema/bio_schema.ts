@@ -7,7 +7,7 @@ const schema_bio = {
         description: 'Atualiza a biografia do perfil do usuário',
         security: [{ bearerAuth: [] }],
         body: Type.Object({
-            bio: Type.Union([Type.String(), Type.Null()])
+            bio: Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])
         }),
         params: Type.Object({
             id: Type.String({ format: 'uuid' })

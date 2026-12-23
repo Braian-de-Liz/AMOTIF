@@ -2,6 +2,9 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_permissao } from "../../hooks/verificar_permissao.js";
 import { get_schemaPROJETC } from "../../schemas/projetos/get_schemaPROJETC.js";
+import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { projeto } from "../../db/schema.js";
+import { lerCursorData, lerLimite, paginar } from "../../lib/paginacao.js";
 
 const Get_projects_user: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -9,26 +12,26 @@ const Get_projects_user: FastifyPluginAsyncTypebox = async (Fastify) => {
 
     Fastify.get("/projetos/:id/get", get_schemaPROJETC, async (request, reply) => {
         const { id } = request.params;
-        const { cursor, limit: rawLimit } = request.query as { cursor?: string; limit?: string };
-        const limit = Math.min(Math.max(parseInt(rawLimit || '20', 10) || 20, 1), 100);
+        const limit = lerLimite(request.query.limit);
+        const cursor = lerCursorData(request.query.cursor);
 
-        const projetos = await Fastify.prisma.projeto.findMany({
-            where: {
-                userId: id,
-                deletedAt: null,
-                ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {})
-            },
-            orderBy: {
-                createdAt: 'desc'
-            },
-            take: limit + 1
-        });
+        const projetos = await Fastify.db.select({
+            id: projeto.id,
+            titulo: projeto.titulo,
+            genero: projeto.genero,
+            descricao: projeto.descricao,
+            bpm: projeto.bpm,
+            escala: projeto.escala,
+            createdAt: projeto.createdAt
+        })
+            .from(projeto)
+            .where(and(eq(projeto.userId, id), isNull(projeto.deletedAt), cursor && lt(projeto.createdAt, cursor)))
+            .orderBy(desc(projeto.createdAt))
+            .limit(limit + 1);
 
-        const hasMore = projetos.length > limit;
-        const items = hasMore ? projetos.slice(0, limit) : projetos;
-        const nextCursor = hasMore ? items[items.length - 1].createdAt.toISOString() : null;
+        const { itens, nextCursor } = paginar(projetos, limit, (linha) => linha.createdAt.toISOString());
 
-        if (items.length === 0) {
+        if (itens.length === 0) {
             return reply.status(200).send({
                 status: 'sucesso',
                 mensagem: 'O usuário ainda não possui projetos.',
@@ -40,15 +43,7 @@ const Get_projects_user: FastifyPluginAsyncTypebox = async (Fastify) => {
         return reply.status(200).send({
             status: 'sucesso',
             mensagem: 'Projetos encontrados com sucesso.',
-            projetos: items.map(({ id, titulo, genero, descricao, bpm, escala, createdAt }) => ({
-                id,
-                titulo,
-                genero,
-                descricao,
-                bpm,
-                escala,
-                createdAt: createdAt.toISOString()
-            })),
+            projetos: itens.map((p) => ({ ...p, createdAt: p.createdAt.toISOString() })),
             nextCursor
         });
 

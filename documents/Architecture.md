@@ -13,9 +13,9 @@ Metadados críticos como **BPM**, **Tonalidade** e **Offset (delay)** são armaz
 A arquitetura adota uma abordagem flat e baseada em plugins do Fastify, com separação clara de responsabilidades entre rotas, hooks e schemas.
 
 ### 2.1 API Principal (Backend – Bun + Fastify)
-- **Tecnologias**: Bun (runtime), Fastify v5, Prisma v7, TypeBox (definição de schemas), AJV (validação JSON Schema), TypeScript.
+- **Tecnologias**: Bun (runtime), Fastify v5, Drizzle ORM, TypeBox (definição de schemas), AJV (validação JSON Schema), TypeScript.
 - **Função**: Gerencia toda a lógica de negócio, autenticação, autorização, relacionamentos (projetos, layers, colaboradores, seguidores), buscas, notificações, sugestões, mural e upload de áudio.
-- **Upload de Áudio**: Utiliza `@fastify/multipart` para receber arquivos diretamente no servidor, com validação de tamanho (40MB) e tipo MIME. O binário é transmitido via streaming para o **Supabase Storage**, sem carregar o arquivo completo em memória. Tipos aceitos: MP3, WAV, OGG, FLAC, AAC, M4A.
+- **Upload de Áudio**: Utiliza `@fastify/multipart` para receber arquivos diretamente no servidor, com validação de tamanho (50MB), tipo MIME e assinatura do arquivo. O binário é transmitido via streaming para o **Supabase Storage**, sem carregar o arquivo completo em memória. Tipos aceitos: MP3, WAV, OGG, FLAC, AAC, M4A.
 - **Autenticação**: JWT via `@fastify/jwt` com tokens de acesso (4h) e refresh tokens rotativos armazenados no banco. Cookies `HttpOnly` via `@fastify/cookie` com SameSite=None.
 - **Documentação**: Swagger/OpenAPI integrado via `@fastify/swagger` e `@fastify/swagger-ui`, acessível em `/docs`.
 - **Por que Bun/Fastify?**  
@@ -28,7 +28,7 @@ A arquitetura adota uma abordagem flat e baseada em plugins do Fastify, com sepa
 O processo de envio de áudio é executado diretamente pela API principal:
 
 1. O frontend envia o arquivo de áudio via `multipart/form-data` para o endpoint `POST /api/upload`.
-2. A API valida o tamanho do arquivo (máximo 40MB) e o tipo MIME (MP3, WAV, OGG, FLAC, AAC, M4A).
+2. A API valida o tamanho do arquivo (máximo 50MB), o tipo MIME e a assinatura dos primeiros bytes (MP3, WAV, OGG, FLAC, AAC, M4A).
 3. O binário é transmitido via streaming para o Supabase Storage no bucket `audios-projetos`.
 4. A URL pública do arquivo é retornada ao frontend.
 5. O frontend utiliza essa URL para criar ou atualizar uma layer via `POST /api/projeto/:projetoId`.
@@ -37,7 +37,7 @@ O processo de envio de áudio é executado diretamente pela API principal:
 
 ## 3. Modelo de Dados
 
-O banco de dados PostgreSQL contém 14 modelos, gerenciados pelo Prisma com 15 migrations versionadas.
+O banco de dados PostgreSQL contém 16 tabelas, definidas em `src/db/schema.ts` (Drizzle) e versionadas em `drizzle/`.
 
 ### 3.1 Modelos Principais
 
@@ -80,7 +80,7 @@ O processo completo de envio e aprovação de uma layer é:
 
 1. **Criação do Projeto**  
    - O *Dono* define metadados: título, gênero, BPM, escala, descrição, áudio guia.  
-   - A API valida e persiste o projeto no PostgreSQL (via Prisma).
+   - A API valida e persiste o projeto no PostgreSQL (via Drizzle).
 
 2. **Envio de Layer por Colaborador**  
    - O músico acessa o projeto e envia um arquivo de áudio.  
@@ -159,25 +159,26 @@ Contém lógica de negócio extraída quando compartilhada entre múltiplas rota
 
 Utilitários compartilhados registrados como plugins Fastify:
 
-- **`prisma.ts`** – Plugin que decora a instância Fastify com `prisma` para acesso direto nas rotas.
+- **`db.ts`** – Plugin que decora a instância Fastify com `db` (Drizzle) para acesso direto nas rotas.
+- **`sessao.ts`**, **`senha.ts`**, **`paginacao.ts`**, **`erros.ts`** – Cookies de sessão, hash de senha, cursores e classificação de erros.
 - **`upload.ts`** – Plugin que decora `Fastify.storage` com métodos `uploadAudio` e `deleteAudio` para Supabase Storage. Valida tipos MIME, tamanho, e usa streaming.
-- **`global_Error.ts`** – Handler de erros centralizado com mapeamento de códigos Prisma (P2000-P2034), erros JWT, erros de validação e erros de conexão com o banco.
-- **`refreshToken.ts`** – Lógica de refresh tokens: geração, validação, rotação e exclusão. Tokens expiram em 7 dias e são invalidados após uso.
+- **`global_Error.ts`** – Handler de erros centralizado com mapeamento de códigos do PostgreSQL (SQLSTATE), erros JWT, erros de validação e erros de conexão com o banco.
+- **`refreshToken.ts`** – Lógica de refresh tokens: geração, validação, rotação e exclusão. Tokens expiram em 7 dias, são invalidados após uso e só o hash SHA-256 fica no banco.
 - **`cpf.ts`** – Validação de CPF.
 
-### 5.5 Prisma (`prisma/`)
-- **`schema.prisma`**: Define os 14 modelos de dados, incluindo relacionamentos complexos, 3 enums e índices compostos otimizados.
-- **Migrations**: 15 migrations versionadas, documentando a evolução do esquema desde o schema inicial até as features mais recentes (favoritos, metadata de áudio, versionamento de layers, refresh tokens).
+### 5.5 Banco (`src/db/` e `drizzle/`)
+- **`src/db/schema.ts`**: Define as tabelas, enums, relacionamentos e índices.
+- **`drizzle/`**: Migrations em SQL. A `0000_baseline` equivale ao histórico do Prisma; bancos antigos a registram com `bun run db:baseline`.
 
 ### 5.6 Plugins Fastify Registrados
 
 O servidor (`server.ts`) registra os seguintes plugins na ordem:
 
-1. `@fastify/cors` — CORS para localhost:5173 e amotif-music.onrender.com
+1. `@fastify/cors` — CORS para as origens do frontend (localhost só fora de produção; extras em `CORS_ORIGINS`)
 2. `@fastify/swagger` + `@fastify/swagger-ui` — Documentação OpenAPI em `/docs`
-3. `@fastify/multipart` — Upload de arquivos (limite 40MB)
+3. `@fastify/multipart` — Upload de arquivos (limite 50MB)
 4. `health_route` — Endpoint de health check
-5. `prisma_plugin` — Decoração da instância Prisma
+5. `db_plugin` — Conexão com o banco em `Fastify.db`
 6. `globalErrorHandler` — Handler de erros centralizado
 7. `Upload_Service` — Serviço de upload Supabase
 8. `@fastify/cookie` — Cookies HttpOnly (SameSite=None, Secure)
@@ -208,7 +209,7 @@ O sistema de versionamento implementa um modelo similar ao Git para layers de á
 - A paginação cursor-based nas listagens de versões garante performance mesmo com muitas versões.
 
 ### 6.4 Tratamento Centralizado de Erros
-O `globalErrorHandler` mapeia automaticamente códigos de erro do Prisma para respostas HTTP apropriadas, tratando erros de validação, duplicatas, foreign keys, timeouts e conexão com o banco. Erros JWT e de validação do Fastify também são tratados centralmente.
+O `globalErrorHandler` mapeia automaticamente códigos de erro do PostgreSQL para respostas HTTP apropriadas, tratando erros de validação, duplicatas, foreign keys, timeouts e conexão com o banco. Erros JWT e de validação do Fastify também são tratados centralmente.
 
 ---
 
@@ -218,7 +219,7 @@ O `globalErrorHandler` mapeia automaticamente códigos de erro do Prisma para re
 |------------------|-------------------------------------|---------------------------------------------------------------------------------------------------|
 | **Runtime**      | Bun                                 | Performance, baixo consumo de memória e startup rápido.                                          |
 | **API Server**   | Fastify v5                          | Alto desempenho, schema validation nativa e suporte a plugins.                                   |
-| **ORM**          | Prisma v7                           | Type-safe, migrations robustas, excelente para relações complexas.                               |
+| **ORM**          | Drizzle ORM                         | Consultas tipadas próximas do SQL, migrations em SQL, sem engine nem cliente gerado.              |
 | **Validação**    | TypeBox + AJV                        | TypeBox define schemas em TypeScript, AJV valida JSON Schema com performance JIT.               |
 | **Frontend**     | React 19 + Vite 7                   | Vite para dev experience rápida, React para construção da UI com code-splitting via lazy().      |
 | **Estilização**  | CSS Modular                         | Arquivos CSS por página/feature, sem dependência de frameworks CSS.                              |
@@ -234,7 +235,7 @@ O `globalErrorHandler` mapeia automaticamente códigos de erro do Prisma para re
 ## 8. Considerações Finais
 
 A arquitetura do AMOTIF foi projetada para ser **escalável**, **segura** e **de fácil manutenção**.  
-O uso de plugins e schemas do Fastify garante consistência e segurança na camada de negócios, enquanto a arquitetura flat (Rota → Prisma) reduz complexidade e overhead de indireção.
+O uso de plugins e schemas do Fastify garante consistência e segurança na camada de negócios, enquanto a arquitetura flat (Rota → Drizzle) reduz complexidade e overhead de indireção.
 
 O modelo de dados, com campos como BPM e offset, resolve os desafios de sincronia inerentes à colaboração musical assíncrona, posicionando a plataforma como uma ferramenta inovadora para músicos.
 

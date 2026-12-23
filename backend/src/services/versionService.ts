@@ -1,6 +1,8 @@
-import { Prisma, PrismaClient } from "@prisma/client";
-
-type Db = PrismaClient | Prisma.TransactionClient;
+import { desc, eq } from "drizzle-orm";
+import { primeiro, primeiroOu404 } from "../db/consultas.js";
+import { camada, layerVersion } from "../db/schema.js";
+import type { Db } from "../lib/db.js";
+import { ErroHttp } from "../lib/erros.js";
 
 interface VersionData {
     audio_url: string;
@@ -18,242 +20,136 @@ interface CreateVersionData extends VersionData {
     tag?: string;
 }
 
-// Executa fn numa transação; se já estamos dentro de uma, reaproveita o client recebido.
-async function runInTransaction<T>(prisma: Db, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    if ("$transaction" in prisma) {
-        return prisma.$transaction(fn);
-    }
-    return fn(prisma);
+/** Campos que a camada e suas versões têm em comum. */
+function conteudoDaVersao(v: VersionData) {
+    return {
+        audio_url: v.audio_url,
+        nome_trilha: v.nome_trilha,
+        instrumento_tag: v.instrumento_tag,
+        delay_offset: v.delay_offset,
+        volume_padrao: v.volume_padrao,
+        bpm_original: v.bpm_original ?? null,
+        transposicao_semitons: v.transposicao_semitons ?? 0
+    };
 }
 
-// Trava a linha da camada até o fim da transação, serializando a geração de versionNumber.
-async function lockCamada(tx: Prisma.TransactionClient, camadaId: string) {
-    await tx.$queryRaw`SELECT id FROM "Camada" WHERE id = ${camadaId}::uuid FOR NO KEY UPDATE`;
+/** Lê a camada travando a linha até o fim da transação, o que serializa a geração de versionNumber. */
+async function travarCamada(tx: Db, camadaId: string) {
+    const linha = await primeiro(tx.select().from(camada).where(eq(camada.id, camadaId)).for("no key update"));
+    if (!linha) throw new ErroHttp(400, "Camada não encontrada");
+    return linha;
 }
 
-async function getNextVersionNumber(prisma: Db, camadaId: string): Promise<number> {
-    const lastVersion = await prisma.layerVersion.findFirst({
-        where: { camadaId },
-        orderBy: { versionNumber: 'desc' },
-        select: { versionNumber: true }
-    });
-    return (lastVersion?.versionNumber ?? 0) + 1;
+async function buscarVersao(db: Db, camadaId: string, versionId: string, mensagem = "Versão não encontrada nesta camada") {
+    const versao = await primeiro(db.select().from(layerVersion).where(eq(layerVersion.id, versionId)));
+    if (!versao || versao.camadaId !== camadaId) throw new ErroHttp(400, mensagem);
+    return versao;
 }
 
-async function createVersion(
-    prisma: Db,
-    camadaId: string,
-    userId: string,
-    data: CreateVersionData,
-    versionNumber?: number
+async function getNextVersionNumber(db: Db, camadaId: string): Promise<number> {
+    const ultima = await primeiro(
+        db.select({ numero: layerVersion.versionNumber })
+            .from(layerVersion)
+            .where(eq(layerVersion.camadaId, camadaId))
+            .orderBy(desc(layerVersion.versionNumber))
+            .limit(1)
+    );
+    return (ultima?.numero ?? 0) + 1;
+}
+
+/** Aponta a camada para `versao` e copia o conteúdo dela. */
+async function aplicarVersao(
+    tx: Db,
+    atual: { id: string; audio_url: string; esta_aprovada: boolean },
+    versao: VersionData & { id: string }
 ) {
-    return runInTransaction(prisma, async (tx) => {
-        await lockCamada(tx, camadaId);
-        const number = versionNumber ?? await getNextVersionNumber(tx, camadaId);
+    // Voltar para um áudio diferente numa camada aprovada exige nova aprovação do dono do projeto.
+    const resetAprovacao = atual.esta_aprovada && atual.audio_url !== versao.audio_url;
 
-        const version = await tx.layerVersion.create({
-            data: {
+    await tx.update(camada)
+        .set({
+            currentVersionId: versao.id,
+            ...conteudoDaVersao(versao),
+            ...(resetAprovacao ? { esta_aprovada: false } : {})
+        })
+        .where(eq(camada.id, atual.id));
+}
+
+/** Grava uma versão nova e a torna a atual. Chame dentro de uma transação que já travou a camada. */
+async function inserirVersao(tx: Db, camadaId: string, userId: string, data: CreateVersionData) {
+    const numero = await getNextVersionNumber(tx, camadaId);
+
+    return primeiroOu404(
+        tx.insert(layerVersion)
+            .values({
                 camadaId,
-                audio_url: data.audio_url,
-                nome_trilha: data.nome_trilha,
-                instrumento_tag: data.instrumento_tag,
-                delay_offset: data.delay_offset,
-                volume_padrao: data.volume_padrao,
-                bpm_original: data.bpm_original ?? null,
-                transposicao_semitons: data.transposicao_semitons ?? 0,
-                versionNumber: number,
-                mensagem: data.mensagem || `Versão ${number}`,
+                ...conteudoDaVersao(data),
+                versionNumber: numero,
+                mensagem: data.mensagem || `Versão ${numero}`,
                 tag: data.tag,
                 autorId: userId
-            }
-        });
-
-        await tx.camada.update({
-            where: { id: camadaId },
-            data: { currentVersionId: version.id }
-        });
-
-        return version;
-    });
-}
-
-async function createInitialVersion(
-    prisma: Db,
-    camadaId: string,
-    userId: string,
-    data: VersionData,
-    tag?: string
-) {
-    return createVersion(prisma, camadaId, userId, { ...data, tag }, 1);
+            })
+            .returning()
+    );
 }
 
 async function createNewVersion(
-    prisma: Db,
+    db: Db,
     camadaId: string,
     userId: string,
     data: VersionData,
     mensagem?: string,
     tag?: string
 ) {
-    return createVersion(prisma, camadaId, userId, { ...data, mensagem, tag });
+    return db.transaction(async (tx) => {
+        await travarCamada(tx, camadaId);
+        const versao = await inserirVersao(tx, camadaId, userId, { ...data, mensagem, tag });
+        await tx.update(camada).set({ currentVersionId: versao.id }).where(eq(camada.id, camadaId));
+        return versao;
+    });
 }
 
-async function restoreVersionInPlace(
-    prisma: Db,
-    camadaId: string,
-    versionId: string,
-    userId: string
-) {
-    const targetVersion = await prisma.layerVersion.findUnique({
-        where: { id: versionId }
-    });
-
-    if (!targetVersion || targetVersion.camadaId !== camadaId) {
-        throw new Error("Versão não encontrada nesta camada");
-    }
-
-    const camadaAtual = await prisma.camada.findUnique({
-        where: { id: camadaId },
-        select: { audio_url: true, esta_aprovada: true }
-    });
-
-    if (!camadaAtual) throw new Error("Camada não encontrada");
-
-    const resetAprovacao = camadaAtual.esta_aprovada &&
-        camadaAtual.audio_url !== targetVersion.audio_url;
-
-    await prisma.camada.update({
-        where: { id: camadaId },
-        data: {
-            currentVersionId: targetVersion.id,
-            audio_url: targetVersion.audio_url,
-            nome_trilha: targetVersion.nome_trilha,
-            instrumento_tag: targetVersion.instrumento_tag,
-            delay_offset: targetVersion.delay_offset,
-            volume_padrao: targetVersion.volume_padrao,
-            bpm_original: targetVersion.bpm_original,
-            transposicao_semitons: targetVersion.transposicao_semitons,
-            ...(resetAprovacao ? { esta_aprovada: false } : {})
-        }
-    });
-
-    return targetVersion;
+async function createInitialVersion(db: Db, camadaId: string, userId: string, data: VersionData, tag?: string) {
+    return createNewVersion(db, camadaId, userId, data, undefined, tag);
 }
 
-async function rollbackToVersion(prisma: Db, camadaId: string, versionId: string, userId: string) {
-    return runInTransaction(prisma, async (tx) => {
-        await lockCamada(tx, camadaId);
+async function restoreVersionInPlace(db: Db, camadaId: string, versionId: string) {
+    return db.transaction(async (tx) => {
+        const atual = await travarCamada(tx, camadaId);
+        const versao = await buscarVersao(tx, camadaId, versionId);
+        await aplicarVersao(tx, atual, versao);
+        return versao;
+    });
+}
 
-        const targetVersion = await tx.layerVersion.findUnique({
-            where: { id: versionId }
+async function rollbackToVersion(db: Db, camadaId: string, versionId: string, userId: string) {
+    return db.transaction(async (tx) => {
+        const atual = await travarCamada(tx, camadaId);
+        const alvo = await buscarVersao(tx, camadaId, versionId);
+        const nova = await inserirVersao(tx, camadaId, userId, {
+            ...conteudoDaVersao(alvo),
+            mensagem: `Rollback para versão ${alvo.versionNumber}`
         });
-
-        if (!targetVersion || targetVersion.camadaId !== camadaId) {
-            throw new Error("Versão não encontrada nesta camada");
-        }
-
-        const camadaAtual = await tx.camada.findUnique({
-            where: { id: camadaId },
-            select: { audio_url: true, esta_aprovada: true }
-        });
-
-        if (!camadaAtual) throw new Error("Camada não encontrada");
-
-        // Voltar para um áudio diferente numa camada aprovada exige nova aprovação do dono do projeto.
-        const resetAprovacao = camadaAtual.esta_aprovada && camadaAtual.audio_url !== targetVersion.audio_url;
-
-        const nextVersion = await getNextVersionNumber(tx, camadaId);
-
-        const rollbackVersion = await tx.layerVersion.create({
-            data: {
-                camadaId,
-                audio_url: targetVersion.audio_url,
-                nome_trilha: targetVersion.nome_trilha,
-                instrumento_tag: targetVersion.instrumento_tag,
-                delay_offset: targetVersion.delay_offset,
-                volume_padrao: targetVersion.volume_padrao,
-                bpm_original: targetVersion.bpm_original,
-                transposicao_semitons: targetVersion.transposicao_semitons,
-                versionNumber: nextVersion,
-                mensagem: `Rollback para versão ${targetVersion.versionNumber}`,
-                autorId: userId
-            }
-        });
-
-        await tx.camada.update({
-            where: { id: camadaId },
-            data: {
-                currentVersionId: rollbackVersion.id,
-                audio_url: targetVersion.audio_url,
-                nome_trilha: targetVersion.nome_trilha,
-                instrumento_tag: targetVersion.instrumento_tag,
-                delay_offset: targetVersion.delay_offset,
-                volume_padrao: targetVersion.volume_padrao,
-                bpm_original: targetVersion.bpm_original,
-                transposicao_semitons: targetVersion.transposicao_semitons,
-                ...(resetAprovacao ? { esta_aprovada: false } : {})
-            }
-        });
-
-        return rollbackVersion;
+        await aplicarVersao(tx, atual, nova);
+        return nova;
     });
 }
 
 async function createManualVersion(
-    prisma: Db,
+    db: Db,
     camadaId: string,
     userId: string,
     data: { mensagem?: string; tag?: string }
 ) {
-    const camada = await prisma.camada.findUnique({
-        where: { id: camadaId },
-        select: { 
-            audio_url: true, 
-            nome_trilha: true, 
-            instrumento_tag: true, 
-            delay_offset: true, 
-            volume_padrao: true,
-            bpm_original: true,
-            transposicao_semitons: true,
-            currentVersionId: true
-        }
-    });
-
-    if (!camada) throw new Error("Camada não encontrada");
-
-    return createVersion(prisma, camadaId, userId, {
-        audio_url: camada.audio_url,
-        nome_trilha: camada.nome_trilha,
-        instrumento_tag: camada.instrumento_tag,
-        delay_offset: camada.delay_offset,
-        volume_padrao: camada.volume_padrao,
-        bpm_original: camada.bpm_original,
-        transposicao_semitons: camada.transposicao_semitons,
-        mensagem: data.mensagem,
-        tag: data.tag
+    return db.transaction(async (tx) => {
+        const atual = await travarCamada(tx, camadaId);
+        return createNewVersion(tx, camadaId, userId, conteudoDaVersao(atual), data.mensagem, data.tag);
     });
 }
 
-async function updateVersionTag(
-    prisma: Db,
-    camadaId: string,
-    versionId: string,
-    tag: string | null
-) {
-    const version = await prisma.layerVersion.findUnique({
-        where: { id: versionId }
-    });
-
-    if (!version || version.camadaId !== camadaId) {
-        throw new Error("Versão não encontrada nesta camada");
-    }
-
-    const updated = await prisma.layerVersion.update({
-        where: { id: versionId },
-        data: { tag }
-    });
-
-    return updated;
+async function updateVersionTag(db: Db, camadaId: string, versionId: string, tag: string | null) {
+    await buscarVersao(db, camadaId, versionId);
+    return primeiroOu404(db.update(layerVersion).set({ tag }).where(eq(layerVersion.id, versionId)).returning());
 }
 
 export {
@@ -261,7 +157,11 @@ export {
     createNewVersion,
     rollbackToVersion,
     restoreVersionInPlace,
-    getNextVersionNumber,
     createManualVersion,
-    updateVersionTag
+    updateVersionTag,
+    aplicarVersao,
+    buscarVersao,
+    conteudoDaVersao,
+    inserirVersao,
+    travarCamada
 };

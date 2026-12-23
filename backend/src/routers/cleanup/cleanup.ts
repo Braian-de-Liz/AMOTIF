@@ -8,7 +8,7 @@ const cleanup_route: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", verificar_cleanup_secret);
 
     Fastify.post("/cleanup", cleanup_schema, async (request, reply) => {
-        const resultado = await executarLimpeza(Fastify.prisma);
+        const resultado = await executarLimpeza(Fastify.db);
 
         return reply.status(200).send({
             status: "sucesso",

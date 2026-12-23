@@ -3,36 +3,11 @@ Directory structure:
     ├── README.mD
     ├── back_end/
     │   ├── package.json
-    │   ├── prisma.config.ts
+    │   ├── drizzle.config.ts
     │   ├── tsconfig.json
-    │   ├── prisma/
-    │   │   ├── schema.prisma
-    │   │   └── migrations/
-    │   │       ├── migration_lock.toml
-    │   │       ├── 20260214002410/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260223020417_initial_schema_v2/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260321164610_colaboradores_e_convites/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260321184429_follows/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260325172302_add_notifications/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260327133157_notifications_with_relationations/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260327161215_add_genero_to_schema/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260329181826_likes_add/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260402213234_mural/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260406200456_index_ajustados/
-    │   │       │   └── migration.sql
-    │   │       ├── 20260513221407_favorites/
-    │   │       │   └── migration.sql
-    │   │       └── 20260518191302_add_audio_metadata/
-    │   │           └── migration.sql
+    │   ├── drizzle/
+    │   │   ├── 0000_baseline.sql
+    │   │   └── 0001_hash_refresh_tokens.sql
     │   ├── src/
     │   │   ├── server.ts
     │   │   ├── hooks/
@@ -42,7 +17,7 @@ Directory structure:
     │   │   │   └── verificar_permissao.ts
     │   │   ├── lib/
     │   │   │   ├── global_Error.ts
-    │   │   │   └── prisma.ts
+    │   │   │   └── db.ts
     │   │   ├── routers/
     │   │   │   ├── plugin_routes.ts
     │   │   │   ├── colaboration/

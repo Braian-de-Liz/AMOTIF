@@ -6,25 +6,25 @@
 //
 // Ambos retornam 404 se a camada não existir, estiver soft-deletada ou pertencer a um projeto soft-deletado.
 import { FastifyReply, FastifyRequest } from "fastify";
+import { eq } from "drizzle-orm";
+import { primeiro } from "../db/consultas.js";
+import { camada, projeto } from "../db/schema.js";
 
 async function carregarCamada(request: FastifyRequest) {
     const { id } = request.params as { id: string };
 
-    const layer = await request.server.prisma.camada.findUnique({
-        where: { id },
-        select: {
-            userId: true,
-            deletedAt: true,
-            projeto: {
-                select: {
-                    userId: true,
-                    deletedAt: true
-                }
-            }
-        }
-    });
+    const layer = await primeiro(
+        request.server.db.select({
+            userId: camada.userId,
+            deletedAt: camada.deletedAt,
+            projeto: { userId: projeto.userId, deletedAt: projeto.deletedAt }
+        })
+            .from(camada)
+            .innerJoin(projeto, eq(projeto.id, camada.projetoId))
+            .where(eq(camada.id, id))
+    );
 
-    if (!layer || layer.deletedAt || !layer.projeto || layer.projeto.deletedAt) {
+    if (!layer || layer.deletedAt || layer.projeto.deletedAt) {
         return null;
     }
 

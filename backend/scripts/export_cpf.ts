@@ -9,10 +9,13 @@
  *   bun run scripts/export_cpf.ts --email usuario@email.com
  *   bun run scripts/export_cpf.ts --id <uuid>
  */
-import { PrismaClient } from '@prisma/client';
-import { decryptCPF } from '../src/lib/cpf.js';
-
-const prisma = new PrismaClient();
+import { asc, eq } from "drizzle-orm";
+import { primeiro } from "../src/db/consultas.js";
+import { projeto, user } from "../src/db/schema.js";
+import { decryptCPF } from "../src/lib/cpf.js";
+import { conectarPeloAmbiente } from "../src/lib/db.js";
+import { resumoDoErro } from "../src/lib/erros.js";
+import { emailIgual } from "../src/lib/normalizar_email.js";
 
 function getArg(flag: string): string | undefined {
     const i = process.argv.indexOf(flag);
@@ -20,52 +23,37 @@ function getArg(flag: string): string | undefined {
 }
 
 async function main() {
-    const email = getArg('--email');
-    const id = getArg('--id');
+    const email = getArg("--email");
+    const id = getArg("--id");
+    if (!email && !id) throw new Error("Informe --email <email> ou --id <uuid>.");
 
-    if (!email && !id) {
-        console.error('Informe --email <email> ou --id <uuid>.');
-        process.exit(1);
-    }
+    const { db, encerrar } = conectarPeloAmbiente();
+    try {
+        const conta = await primeiro(
+            db.select().from(user).where(id ? eq(user.id, id) : emailIgual(user.email, email!)).limit(1)
+        );
+        if (!conta) throw new Error("Usuário não encontrado.");
 
-    const user = await prisma.user.findFirst({
-        where: id ? { id } : { email },
-        select: {
-            id: true,
-            nome_completo: true,
-            email: true,
-            cpf: true,
-            createdAt: true,
-            projetos_criados: {
-                select: { id: true, titulo: true, createdAt: true },
-                orderBy: { createdAt: 'asc' }
-            }
+        const projetos = await db.select({ id: projeto.id, titulo: projeto.titulo, createdAt: projeto.createdAt })
+            .from(projeto)
+            .where(eq(projeto.userId, conta.id))
+            .orderBy(asc(projeto.createdAt));
+
+        console.log("--- Dossiê de autoria ---");
+        console.log(`Usuário:  ${conta.nome_completo} (${conta.email})`);
+        console.log(`ID:       ${conta.id}`);
+        console.log(`CPF:      ${decryptCPF(conta.cpf)}`);
+        console.log(`Cadastro: ${conta.createdAt.toISOString()}`);
+        console.log(`Projetos criados: ${projetos.length}`);
+        for (const p of projetos) {
+            console.log(`  - ${p.titulo} (${p.id}) em ${p.createdAt.toISOString()}`);
         }
-    });
-
-    if (!user) {
-        console.error('Usuário não encontrado.');
-        process.exit(1);
-    }
-
-    const cpf = decryptCPF(user.cpf);
-
-    console.log('--- Dossiê de autoria ---');
-    console.log(`Usuário:  ${user.nome_completo} (${user.email})`);
-    console.log(`ID:       ${user.id}`);
-    console.log(`CPF:      ${cpf}`);
-    console.log(`Cadastro: ${user.createdAt.toISOString()}`);
-    console.log(`Projetos criados: ${user.projetos_criados.length}`);
-    for (const p of user.projetos_criados) {
-        console.log(`  - ${p.titulo} (${p.id}) em ${p.createdAt.toISOString()}`);
+    } finally {
+        await encerrar();
     }
 }
 
-main()
-    .catch((e) => {
-        console.error('Erro:', (e as Error).message);
-        process.exit(1);
-    })
-    .finally(async () => {
-        await prisma.$disconnect();
-    });
+main().catch((err) => {
+    console.error("Erro:", resumoDoErro(err));
+    process.exit(1);
+});

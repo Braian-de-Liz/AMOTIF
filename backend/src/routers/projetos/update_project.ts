@@ -3,6 +3,9 @@ import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_dono_projeto } from "../../hooks/verificar_dono_projeto.js";
 import { update_project_schema } from "../../schemas/projetos/update_project_schema.js";
 import { isOwnedAudioUrl, normalizeAudioUrl } from "../../lib/storage_path.js";
+import { eq } from "drizzle-orm";
+import { primeiroOu404 } from "../../db/consultas.js";
+import { projeto } from "../../db/schema.js";
 
 const Update_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -21,36 +24,29 @@ const Update_project: FastifyPluginAsyncTypebox = async (Fastify) => {
             });
         }
 
-        const dadosAtualizados: Record<string, unknown> = {};
-        if (titulo !== undefined) dadosAtualizados.titulo = titulo;
-        if (descricao !== undefined) dadosAtualizados.descricao = descricao;
-        if (genero !== undefined) dadosAtualizados.genero = genero;
-        if (status !== undefined) dadosAtualizados.status = status;
-        if (bpm !== undefined) dadosAtualizados.bpm = bpm;
-        if (escala !== undefined) dadosAtualizados.escala = escala;
-        if (audio_guia !== undefined) dadosAtualizados.audio_guia = audio_guia;
-
-        const projeto = await Fastify.prisma.projeto.update({
-            where: { id },
-            data: dadosAtualizados,
-            select: {
-                id: true,
-                titulo: true,
-                genero: true,
-                status: true,
-                bpm: true,
-                descricao: true,
-                escala: true,
-                updatedAt: true,
-            }
-        });
+        const atualizado = await primeiroOu404(
+            Fastify.db.update(projeto)
+                // Campos undefined são ignorados pelo Drizzle; updatedAt explícito aceita até um corpo vazio.
+                .set({ titulo, descricao, genero, status, bpm, escala, audio_guia, updatedAt: new Date() })
+                .where(eq(projeto.id, id))
+                .returning({
+                    id: projeto.id,
+                    titulo: projeto.titulo,
+                    genero: projeto.genero,
+                    status: projeto.status,
+                    bpm: projeto.bpm,
+                    descricao: projeto.descricao,
+                    escala: projeto.escala,
+                    updatedAt: projeto.updatedAt
+                })
+        );
 
         return reply.status(200).send({
             status: "sucesso",
             mensagem: "projeto atualizado com sucesso",
             projeto: {
-                ...projeto,
-                updatedAt: projeto.updatedAt.toISOString()
+                ...atualizado,
+                updatedAt: atualizado.updatedAt.toISOString()
             },
         });
     });

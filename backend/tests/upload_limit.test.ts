@@ -3,11 +3,10 @@ import { Readable } from "node:stream";
 import Fastify from "fastify";
 import fastifyJwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
-import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
-import type { PrismaClient } from "@prisma/client";
 import { Upload_Service, MAX_FILE_SIZE } from "../src/lib/upload.js";
 import { upload_audio } from "../src/routers/upload/upload_point.js";
+import { separarInicio, temAssinaturaDeAudio } from "../src/lib/assinatura_audio.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
 
 const originalFetch = globalThis.fetch;
@@ -36,15 +35,10 @@ function mockSupabaseFetch() {
     }, { preconnect: async () => {} }) as unknown as typeof globalThis.fetch;
 }
 
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-    fastify.decorate("prisma", {} as unknown as PrismaClient);
-});
-
 async function buildApp(): Promise<FastifyInstance> {
     const app = Fastify();
     await app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing" });
     await app.register(multipart, { limits: { fileSize: MAX_FILE_SIZE } });
-    await app.register(prismaPlugin);
     app.setErrorHandler(globalErrorHandler);
     await app.register(Upload_Service);
     app.register(upload_audio, { prefix: "/api" });
@@ -66,7 +60,9 @@ function partes(tamanho: number) {
 
 function corpoBuffer(tamanho: number): Buffer {
     const { header, footer } = partes(tamanho);
-    return Buffer.concat([header, Buffer.alloc(tamanho, 0x41), footer]);
+    const audio = Buffer.alloc(tamanho, 0x41);
+    audio.write("ID3");
+    return Buffer.concat([header, audio, footer]);
 }
 
 /** Corpo em stream (sem Content-Length), simulando envio chunked. */
@@ -80,7 +76,13 @@ function corpoStream(tamanho: number): Readable {
             if (fase === "header") { fase = "dados"; this.push(header); return; }
             if (fase === "dados") {
                 const n = Math.min(CHUNK, tamanho - enviado);
-                if (n > 0) { enviado += n; this.push(Buffer.alloc(n, 0x41)); return; }
+                if (n > 0) {
+                    const pedaco = Buffer.alloc(n, 0x41);
+                    if (enviado === 0) pedaco.write("ID3");
+                    enviado += n;
+                    this.push(pedaco);
+                    return;
+                }
                 fase = "footer";
             }
             if (fase === "footer") { fase = "fim"; this.push(footer); return; }
@@ -115,11 +117,11 @@ describe("POST /api/upload - limite de tamanho", () => {
             method: "POST",
             url: "/api/upload",
             headers: { Authorization: `Bearer ${token}`, "content-type": CONTENT_TYPE },
-            payload: corpoBuffer(41 * 1024 * 1024),
+            payload: corpoBuffer(MAX_FILE_SIZE + 1024 * 1024),
         });
 
         expect(res.statusCode).toBe(413);
-        expect(res.json().mensagem).toContain("40MB");
+        expect(res.json().mensagem).toContain(`${MAX_FILE_SIZE / 1024 / 1024}MB`);
         expect(storageCalls).toHaveLength(0);
     }, 30_000);
 
@@ -128,7 +130,7 @@ describe("POST /api/upload - limite de tamanho", () => {
             method: "POST",
             url: "/api/upload",
             headers: { "content-type": CONTENT_TYPE },
-            payload: corpoBuffer(41 * 1024 * 1024),
+            payload: corpoBuffer(MAX_FILE_SIZE + 1024 * 1024),
         });
 
         expect(res.statusCode).toBe(413);
@@ -144,7 +146,7 @@ describe("POST /api/upload - limite de tamanho", () => {
         });
 
         expect(res.statusCode).toBe(413);
-        expect(res.json().mensagem).toContain("40MB");
+        expect(res.json().mensagem).toContain(`${MAX_FILE_SIZE / 1024 / 1024}MB`);
 
         const post = storageCalls.find(c => c.method === "POST");
         const del = storageCalls.find(c => c.method === "DELETE");
@@ -166,4 +168,50 @@ describe("POST /api/upload - limite de tamanho", () => {
         expect(storageCalls.filter(c => c.method === "DELETE")).toHaveLength(0);
         expect(storageCalls.find(c => c.method === "POST")?.bytes).toBe(2 * 1024 * 1024);
     }, 30_000);
+
+    test("arquivo que se diz áudio mas não é: 415 sem tocar no bucket", async () => {
+        const { header, footer } = partes(0);
+        const html = Buffer.from("<html><script>alert(1)</script></html>".repeat(100));
+        const res = await app.inject({
+            method: "POST",
+            url: "/api/upload",
+            headers: { Authorization: `Bearer ${token}`, "content-type": CONTENT_TYPE },
+            payload: Buffer.concat([header, html, footer]),
+        });
+
+        expect(res.statusCode).toBe(415);
+        expect(storageCalls).toHaveLength(0);
+    }, 30_000);
+});
+
+describe("Assinatura de áudio", () => {
+    const bytes = (...partes: (string | number[])[]) => Buffer.concat(partes.map((p) => Buffer.from(p as string, "latin1")));
+
+    test.each([
+        ["MP3 com ID3", bytes("ID3", [4, 0, 0])],
+        ["MP3 sem tags", bytes([0xff, 0xfb, 0x90, 0x00])],
+        ["AAC (ADTS)", bytes([0xff, 0xf1, 0x50, 0x80])],
+        ["WAV", bytes("RIFF", [0, 0, 0, 0], "WAVE")],
+        ["OGG", bytes("OggS", [0, 2])],
+        ["FLAC", bytes("fLaC", [0, 0])],
+        ["M4A", bytes([0, 0, 0, 0x20], "ftypM4A ")],
+    ])("aceita %s", (_nome, inicio) => expect(temAssinaturaDeAudio(inicio)).toBe(true));
+
+    test.each([
+        ["vazio", Buffer.alloc(0)],
+        ["HTML", bytes("<!DOCTYPE html>")],
+        ["PNG", bytes([0x89], "PNG\r\n")],
+        ["AVI (também é RIFF)", bytes("RIFF", [0, 0, 0, 0], "AVI ")],
+    ])("recusa %s", (_nome, inicio) => expect(temAssinaturaDeAudio(inicio)).toBe(false));
+
+    test("o corpo reenviado é idêntico, mesmo com pedaços minúsculos", async () => {
+        const original = bytes("ID3", Array.from({ length: 50 }, (_, i) => i));
+        const pedacos = Array.from({ length: Math.ceil(original.length / 5) }, (_, i) => original.subarray(i * 5, i * 5 + 5));
+        const { inicio, corpo } = await separarInicio(Readable.from(pedacos));
+        const recebido: Buffer[] = [];
+        for await (const p of corpo) recebido.push(p);
+
+        expect(inicio).toEqual(original.subarray(0, 12));
+        expect(Buffer.concat(recebido)).toEqual(original);
+    });
 });

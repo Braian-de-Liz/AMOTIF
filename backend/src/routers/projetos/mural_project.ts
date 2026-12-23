@@ -2,6 +2,8 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_colaborador } from "../../hooks/verificar_colaborador.js";
 import { mural_schema } from "../../schemas/projetos/mural.schema.js";
+import { primeiroOu404 } from "../../db/consultas.js";
+import { muralPost } from "../../db/schema.js";
 
 const mural_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -13,34 +15,15 @@ const mural_project: FastifyPluginAsyncTypebox = async (Fastify) => {
         const { id: projeto_id } = request.params;  
         const { conteudo } = request.body;
 
-            const mural = await Fastify.prisma.muralPost.create({
-                data: {
-                    projetoId: projeto_id,
-                    autorId: autorId,
-                    conteudo: conteudo
-                }
-            });
+        const mural = await primeiroOu404(
+            Fastify.db.insert(muralPost).values({ projetoId: projeto_id, autorId, conteudo }).returning()
+        );
 
-            if (!mural) {
-                Fastify.log.error("Erro ao criar mural");
-
-                return reply.status(500).send({
-                    status: "error",
-                    mensagem: "Erro ao criar mural"
-                });
-            }
-
-            return reply.status(201).send({
-                status: "success",
-                mensagem: "Mural criado com sucesso",
-                mural: {
-                    id: mural.id,
-                    conteudo: mural.conteudo,
-                    projetoId: mural.projetoId,
-                    autorId: mural.autorId,
-                    createdAt: mural.createdAt.toISOString()
-                }
-            });
+        return reply.status(201).send({
+            status: "success",
+            mensagem: "Mural criado com sucesso",
+            mural: { ...mural, createdAt: mural.createdAt.toISOString() }
+        });
     });
 }
 

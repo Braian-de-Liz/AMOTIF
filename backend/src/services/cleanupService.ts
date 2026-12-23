@@ -1,53 +1,31 @@
-import { PrismaClient } from "@prisma/client";
+import { and, eq, lt } from "drizzle-orm";
+import { convite, notification, refreshToken } from "../db/schema.js";
+import type { Db } from "../lib/db.js";
 
-const NOTIFICATION_TTL_DAYS = 7;
+const NOTIFICATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-async function limparConvitesExpirados(prisma: PrismaClient) {
-    const { count } = await prisma.convite.deleteMany({
-        where: {
-            expira_em: { lt: new Date() }
-        }
-    });
+async function executarLimpeza(db: Db) {
+    const agora = new Date();
+    const limiteNotificacoes = new Date(agora.getTime() - NOTIFICATION_TTL_MS);
 
-    return count;
-}
-
-async function limparNotificacoesLidas(prisma: PrismaClient) {
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - NOTIFICATION_TTL_DAYS);
-
-    const { count } = await prisma.notification.deleteMany({
-        where: {
-            lida: true,
-            createdAt: { lt: cutoff }
-        }
-    });
-
-    return count;
-}
-
-async function executarLimpeza(prisma: PrismaClient) {
-    const [convitesRemovidos, notificacoesRemovidas, tokensRemovidos] = await prisma.$transaction([
-        prisma.convite.deleteMany({
-            where: { expira_em: { lt: new Date() } }
-        }),
-        prisma.notification.deleteMany({
-            where: {
-                lida: true,
-                createdAt: { lt: (() => { const d = new Date(); d.setDate(d.getDate() - NOTIFICATION_TTL_DAYS); return d; })() }
-            }
-        }),
+    return db.transaction(async (tx) => {
+        const convites = await tx.delete(convite)
+            .where(lt(convite.expira_em, agora))
+            .returning({ id: convite.id });
+        const notificacoes = await tx.delete(notification)
+            .where(and(eq(notification.lida, true), lt(notification.createdAt, limiteNotificacoes)))
+            .returning({ id: notification.id });
         // Tokens expirados (inclusive os já rotacionados, mantidos até aqui para detectar reuso).
-        prisma.refreshToken.deleteMany({
-            where: { expiresAt: { lt: new Date() } }
-        })
-    ]);
+        const tokens = await tx.delete(refreshToken)
+            .where(lt(refreshToken.expiresAt, agora))
+            .returning({ id: refreshToken.id });
 
-    return {
-        convitesRemovidos: convitesRemovidos.count,
-        notificacoesRemovidas: notificacoesRemovidas.count,
-        tokensRemovidos: tokensRemovidos.count
-    };
+        return {
+            convitesRemovidos: convites.length,
+            notificacoesRemovidas: notificacoes.length,
+            tokensRemovidos: tokens.length
+        };
+    });
 }
 
-export { limparConvitesExpirados, limparNotificacoesLidas, executarLimpeza };
+export { executarLimpeza };

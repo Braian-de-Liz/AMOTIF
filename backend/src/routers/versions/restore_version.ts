@@ -10,28 +10,19 @@ const restore_route: FastifyPluginAsyncTypebox = async (Fastify) => {
 
     Fastify.patch("/layer/:id/restore/:versionId", restore_schema, async (request, reply) => {
         const { id, versionId } = request.params;
-        const userId = request.user.id;
 
-        try {
-            const versao = await restoreVersionInPlace(Fastify.prisma, id, versionId, userId);
+        const versao = await restoreVersionInPlace(Fastify.db, id, versionId);
 
-            return reply.status(200).send({
-                status: "sucesso",
-                mensagem: `Vers\u00e3o ${versao.versionNumber} restaurada (in-place)`,
-                versao: {
-                    id: versao.id,
-                    versionNumber: versao.versionNumber,
-                    mensagem: versao.mensagem,
-                    createdAt: versao.createdAt.toISOString()
-                }
-            });
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Erro ao restaurar vers\u00e3o";
-            return reply.status(400).send({
-                status: "erro",
-                mensagem: message
-            });
-        }
+        return reply.status(200).send({
+            status: "sucesso",
+            mensagem: `Vers\u00e3o ${versao.versionNumber} restaurada (in-place)`,
+            versao: {
+                id: versao.id,
+                versionNumber: versao.versionNumber,
+                mensagem: versao.mensagem,
+                createdAt: versao.createdAt.toISOString()
+            }
+        });
     });
 };
 

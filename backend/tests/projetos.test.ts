@@ -3,8 +3,6 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { post_project } from "../src/routers/projetos/create_project.js";
 import { del_project } from "../src/routers/projetos/delete_project.js";
 import { Get_projects_user } from "../src/routers/projetos/get_projects.js";
@@ -14,77 +12,21 @@ import { searth_feed } from "../src/routers/projetos/get_feed.js";
 import { mural_project } from "../src/routers/projetos/mural_project.js";
 import { get_mural } from "../src/routers/projetos/get_mural.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { USUARIO, bancoPlugin, criarCamada, criarProjeto, criarUsuario, db, limparBanco } from "./helpers/banco.js";
+import { eq } from "drizzle-orm";
+import * as t from "../src/db/schema.js";
 
-const mockPrisma: any = {
-  $queryRaw: async () => [],
-  $transaction: async (arg: any) => (typeof arg === "function" ? arg(mockPrisma) : Promise.all(arg)),
-  projeto: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === "123e4567-e89b-12d3-a456-426614174000") {
-        return {
-          id: "123e4567-e89b-12d3-a456-426614174000",
-          titulo: "Projeto Teste",
-          genero: "ROCK",
-          bpm: 120,
-          escala: "C",
-          descricao: "Teste",
-          audio_guia: "https://example.com/audio.mp3",
-          userId: "test-user-id",
-          createdAt: new Date(),
-          autor: { nome_completo: "Test User", avatar_url: null },
-          _count: { camadas: 0, colaboradores: 0 },
-        };
-      }
-      return null;
-    },
-    findMany: async () => [],
-    create: async (data: any) => ({
-      id: "test-project-id",
-      ...data.data,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }),
-    update: async (data: any) => ({ id: "test-project-id", ...data.data }),
-    delete: async () => ({ id: "test-project-id" }),
-  },
-  user: {
-    findUnique: async () => ({ id: "test-user-id", senha: "$argon2id$v=19$m=32768,t=2,p=1$test$testhash" }),
-  },
-  muralPost: {
-    findMany: async () => [],
-    findUnique: async () => null,
-    create: async (data: any) => ({ id: "test-mural-id", ...data.data, createdAt: new Date() }),
-    delete: async () => ({}),
-  },
-  follows: {
-    findMany: async () => [],
-  },
-  notification: {
-    create: async () => ({}),
-    createMany: async () => ({}),
-  },
-  like: {
-    findMany: async () => [],
-  },
-  favorite: {
-    findMany: async () => [],
-  },
-  layerVersion: {
-    create: async (data: any) => ({ id: "version-id", ...data.data, createdAt: new Date() }),
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: USUARIO, email: "test@example.com" });
+  await criarProjeto(USUARIO, { id: "123e4567-e89b-12d3-a456-426614174000" });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(post_project, { prefix: "/api" });
@@ -107,7 +49,7 @@ describe("Projetos Routes - POST /api/projetos", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -208,7 +150,7 @@ describe("Projetos Routes - GET /api/projetos/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -245,7 +187,7 @@ describe("Projetos Routes - GET /api/projetos/:id/get", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -282,7 +224,7 @@ describe("Projetos Routes - GET /api/projetos/feed", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -312,55 +254,38 @@ describe("Projetos Routes - GET /api/projetos/feed", () => {
   });
 
   it("deve devolver audio_guia e o id do autor para a prévia no card", async () => {
-    const original = mockPrisma.projeto.findMany;
-    mockPrisma.projeto.findMany = async () => [{
-      id: "123e4567-e89b-12d3-a456-426614174000",
-      titulo: "Projeto Teste",
-      genero: "ROCK",
-      bpm: 120,
-      escala: null,
-      descricao: null,
-      status: "IDEIA",
-      audio_guia: "https://example.com/audio.mp3",
-      createdAt: new Date(),
-      autor: { id: "autor-id", nome_completo: "Test User", avatar_url: null, instrumentos: [] },
-      _count: { likes: 0, camadas: 0, colaboradores: 0 },
-    }];
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/projetos/feed",
+      headers: { Authorization: `Bearer ${token}` },
+    });
 
-    try {
-      const res = await app.inject({
-        method: "GET",
-        url: "/api/projetos/feed",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      expect(res.statusCode).toBe(200);
-      const [projeto] = res.json().projetos;
-      expect(projeto.audio_guia).toBe("https://example.com/audio.mp3");
-      expect(projeto.autor.id).toBe("autor-id");
-      expect(projeto.autor.avatar_url).toBeNull();
-    } finally {
-      mockPrisma.projeto.findMany = original;
-    }
+    expect(res.statusCode).toBe(200);
+    const [projeto] = res.json().projetos;
+    expect(projeto.audio_guia).toBe("https://example.com/guia.mp3");
+    expect(projeto.autor.id).toBe(USUARIO);
+    expect(projeto.autor.avatar_url).toBeNull();
   });
 
   it("deve filtrar instrumento faltante sem diferenciar maiúsculas", async () => {
-    const original = mockPrisma.projeto.findMany;
-    let where: any;
-    mockPrisma.projeto.findMany = async (args: any) => { where = args.where; return []; };
-
-    try {
+    const buscar = async (instrumento: string) => {
       const res = await app.inject({
         method: "GET",
-        url: "/api/projetos/feed?instrumentoFaltante=baixo",
+        url: `/api/projetos/feed?instrumentoFaltante=${instrumento}`,
         headers: { Authorization: `Bearer ${token}` },
       });
-
       expect(res.statusCode).toBe(200);
-      expect(where.camadas.none.instrumento_tag).toEqual({ equals: "baixo", mode: "insensitive" });
-    } finally {
-      mockPrisma.projeto.findMany = original;
-    }
+      return res.json().projetos.map((p: any) => p.id);
+    };
+    const projetoId = "123e4567-e89b-12d3-a456-426614174000";
+    const camada = await criarCamada(projetoId, USUARIO, { instrumento_tag: "Baixo", esta_aprovada: true });
+
+    expect(await buscar("baixo")).toEqual([]);
+    expect(await buscar("bateria")).toEqual([projetoId]);
+
+    // Camada pendente ainda não preenche a vaga.
+    await db.update(t.camada).set({ esta_aprovada: false }).where(eq(t.camada.id, camada.id));
+    expect(await buscar("BAIXO")).toEqual([projetoId]);
   });
 
   it("deve retornar 200 ao buscar feed com filtro de gênero", async () => {
@@ -381,7 +306,7 @@ describe("Projetos Routes - PATCH /api/projetos/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -420,7 +345,7 @@ describe("Projetos Routes - DELETE /api/projetos/:id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -459,7 +384,7 @@ describe("Projetos Routes - POST /api/projetos/:id/mural", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -498,7 +423,7 @@ describe("Projetos Routes - GET /api/mural/:projeto_id", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });
@@ -537,7 +462,7 @@ describe("Projetos Routes - Happy Paths", () => {
   beforeAll(async () => {
     app = await buildApp();
     token = app.jwt.sign({
-      id: "test-user-id",
+      id: USUARIO,
       nome: "Test User",
       email: "test@example.com",
     });

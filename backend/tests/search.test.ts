@@ -3,43 +3,24 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { search_user_by_instruments } from "../src/routers/search/search_by_instrument.js";
 import { search_project } from "../src/routers/search/search_project.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
-const mockPrisma = {
-  user: {
-    findMany: async () => [],
-  },
-  projeto: {
-    findMany: async () => [],
-  },
-  like: {
-    findMany: async () => [],
-  },
-  favorite: {
-    findMany: async () => [],
-  },
-  follows: {
-    findMany: async () => [],
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await criarProjeto(VALID_UUID, { titulo: "Rock pesado", bpm: 120 });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(search_user_by_instruments, { prefix: "/api" });

@@ -2,6 +2,10 @@ import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { verificar_colaborador } from "../../hooks/verificar_colaborador.js";
 import { get_mural_schema } from "../../schemas/projetos/get_mural.schema.js";
+import { and, desc, eq } from "drizzle-orm";
+import { autorResumo, depoisDoCursor } from "../../db/consultas.js";
+import { muralPost, user } from "../../db/schema.js";
+import { paginar } from "../../lib/paginacao.js";
 
 const get_mural: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -10,34 +14,28 @@ const get_mural: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.get('/mural/:id', get_mural_schema, async (request, reply) => {
 
         const { id: projeto_id } = request.params;
-        const { limite = 50, cursor } = request.query as { limite?: number; cursor?: string };
+        const { limite = 50, cursor } = request.query ?? {};
 
-        const mural = await Fastify.prisma.muralPost.findMany({
-            where: {
-                projetoId: projeto_id
-            },
-            take: limite + 1,
-            ...(cursor && { cursor: { id: cursor }, skip: 1 }),
-            orderBy: { createdAt: 'desc' },
-            include: {
-                autor: {
-                    select: {
-                        id: true,
-                        nome_completo: true,
-                        avatar_url: true
-                    }
-                }
-            }
-        });
+        const mural = await Fastify.db.select({
+            id: muralPost.id,
+            conteudo: muralPost.conteudo,
+            projetoId: muralPost.projetoId,
+            createdAt: muralPost.createdAt,
+            autor: autorResumo
+        })
+            .from(muralPost)
+            .innerJoin(user, eq(user.id, muralPost.autorId))
+            .where(and(eq(muralPost.projetoId, projeto_id), cursor ? depoisDoCursor(muralPost, cursor) : undefined))
+            .orderBy(desc(muralPost.createdAt), desc(muralPost.id))
+            .limit(limite + 1);
 
-        const nextCursor = mural.length > limite ? mural[limite - 1].id : null;
-        if (nextCursor) mural.length = limite;
+        const { itens, nextCursor } = paginar(mural, limite, (post) => post.id);
 
         return reply.status(200).send({
             status: "success",
             mensagem: "Mural encontrado",
             nextCursor,
-            mural: mural.map(({ id, conteudo, projetoId, autor, createdAt }) => ({
+            mural: itens.map(({ id, conteudo, projetoId, autor, createdAt }) => ({
                 id,
                 conteudo,
                 projetoId,

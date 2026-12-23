@@ -3,95 +3,26 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { get_versions } from "../src/routers/versions/get_versions.js";
 import { rollback_route } from "../src/routers/versions/manage_branches.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarCamada, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const OTHER_UUID = "223e4567-e89b-12d3-a456-426614174001";
 
-const mockVersion = {
-  id: VALID_UUID,
-  camadaId: VALID_UUID,
-  audio_url: "https://example.com/audio-v1.mp3",
-  nome_trilha: "Guitarra Solo",
-  instrumento_tag: "Guitarra",
-  delay_offset: 0,
-  volume_padrao: 1.0,
-  bpm_original: null,
-  transposicao_semitons: 0,
-  versionNumber: 1,
-  mensagem: "Versão inicial",
-  tag: null,
-  createdAt: new Date("2026-08-01T10:00:00Z"),
-  autor: { id: VALID_UUID, nome_completo: "Test User", avatar_url: null },
-};
-
-const mockPrisma: any = {
-  $queryRaw: async () => [],
-  $transaction: async (arg: any) => (typeof arg === "function" ? arg(mockPrisma) : Promise.all(arg)),
-  camada: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) {
-        return {
-          id: VALID_UUID,
-          userId: VALID_UUID,
-          deletedAt: null,
-          audio_url: "https://example.com/audio-v1.mp3",
-          esta_aprovada: false,
-          projeto: { userId: VALID_UUID, deletedAt: null },
-        };
-      }
-      return null;
-    },
-    update: async (args: any) => ({ id: args.where.id, ...args.data }),
-  },
-  layerVersion: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) {
-        return { ...mockVersion };
-      }
-      return null;
-    },
-    findFirst: async (args: any) => {
-      if (args.where?.id === VALID_UUID && args.where?.camadaId === VALID_UUID) return { ...mockVersion };
-      return null;
-    },
-    findMany: async (args: any) => {
-      if (args.where?.camadaId === VALID_UUID) return [{ ...mockVersion }];
-      return [];
-    },
-    create: async (args: any) => ({
-      id: OTHER_UUID,
-      ...args.data,
-      createdAt: new Date(),
-      autor: { id: VALID_UUID, nome_completo: "Test User", avatar_url: null }
-    }),
-  },
-  projeto: {
-    findUnique: async (args: any) => {
-      if (args.where?.id) return { id: args.where.id, userId: VALID_UUID, deletedAt: null };
-      return null;
-    },
-  },
-  colaborador: {
-    findUnique: async () => null,
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await criarProjeto(VALID_UUID, { id: VALID_UUID });
+  await criarCamada(VALID_UUID, VALID_UUID, { id: VALID_UUID }, [{ id: VALID_UUID, mensagem: "Versão inicial" }]);
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(get_versions, { prefix: "/api" });

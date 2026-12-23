@@ -37,7 +37,7 @@ O **Bun** é um runtime JavaScript moderno construído em Zig, utilizando o moto
 
 ### 2.2 Compatibilidade com Ecossistema Node.js
 
-O Bun é compatível com o ecossistema Node.js existente. O AMOTIF utiliza Prisma, Fastify e diversas bibliotecas do npm que funcionam perfeitamente no Bun sem modificações. Suporte nativo a TypeScript elimina a necessidade de ferramentas externas como `ts-node`.
+O Bun é compatível com o ecossistema Node.js existente. O AMOTIF utiliza Drizzle, Fastify e diversas bibliotecas do npm que funcionam perfeitamente no Bun sem modificações. Suporte nativo a TypeScript elimina a necessidade de ferramentas externas como `ts-node`.
 
 ### 2.3 Vantagens para o AMOTIF
 
@@ -88,7 +88,7 @@ Fluxo interno:
 
 O Fastify implementa plugins encapsulados que criam funcionalidades reutilizáveis. No AMOTIF, esta arquitetura é usada para:
 - **Hooks de autenticação**: `JWT_verific.ts`, `verificar_dono_projeto.ts`, `verificar_colaborador.ts`
-- **Plugins de serviço**: `prisma_plugin`, `Upload_Service`
+- **Plugins de serviço**: `db_plugin`, `Upload_Service`
 - **Rotas por domínio**: Cada pasta em `routers/` é um plugin
 
 ### 3.4 Documentação Automática
@@ -252,7 +252,7 @@ Resultados de benchmarks com requisições HTTP simples (validação de schema n
     "@fastify/type-provider-typebox": "^6.1.0",
     "@sinclair/typebox": "^0.34.49",
     "fastify": "5.11.3",
-    "@prisma/client": "^7.4.0"
+    "drizzle-orm": "0.45.4"
   }
 }
 ```
@@ -451,6 +451,7 @@ Arquivo: `src/routers/projetos/create_project.ts`
 ```typescript
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
+import { follows, notification, projeto } from "../../db/schema.js";
 import { schema_post_project } from "../../schemas/projetos/creat_project_schema.js";
 
 const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
@@ -460,29 +461,22 @@ const post_project: FastifyPluginAsyncTypebox = async (Fastify) => {
         const userId = request.user.id;
         const { titulo, genero, bpm, audio_guia, descricao, escala, audio_metadata } = request.body;
 
-        const novo_projeto = await Fastify.prisma.projeto.create({
-            data: {
-                titulo, genero, bpm, audio_guia, audio_metadata: audio_metadata ?? undefined,
-                descricao, escala, userId
-            }
-        });
+        const [novo_projeto] = await Fastify.db.insert(projeto).values({
+            titulo, genero, bpm, audio_guia, audio_metadata, descricao, escala, userId
+        }).returning();
 
         // Notifica seguidores (fire-and-forget)
         void (async () => {
-            const seguidores = await Fastify.prisma.follows.findMany({
-                where: { followingId: userId },
-                select: { followerId: true }
-            });
+            const seguidores = await Fastify.db.select({ followerId: follows.followerId })
+                .from(follows).where(eq(follows.followingId, userId));
             if (seguidores.length > 0) {
-                await Fastify.prisma.notification.createMany({
-                    data: seguidores.map((f) => ({
-                        userId: f.followerId,
-                        actorId: userId,
-                        projetoId: novo_projeto.id,
-                        tipo: "PROJECT_RELEASED",
-                        mensagem: `${request.user.nome} lançou um novo projeto: "${titulo}"!`
-                    }))
-                });
+                await Fastify.db.insert(notification).values(seguidores.map((f) => ({
+                    userId: f.followerId,
+                    actorId: userId,
+                    projetoId: novo_projeto.id,
+                    tipo: "PROJECT_RELEASED" as const,
+                    mensagem: `${request.user.nome} lançou um novo projeto: "${titulo}"!`
+                })));
             }
         })();
 
@@ -501,7 +495,7 @@ Destaques:
 - Hook `autenticarJWT` aplicado via `onRequest`
 - Schema TypeBox tipa automaticamente `request.body`
 - Notificação de seguidores em background (não bloqueia a resposta)
-- Acesso direto ao Prisma via `Fastify.prisma`
+- Acesso direto ao banco via `Fastify.db`
 
 ---
 

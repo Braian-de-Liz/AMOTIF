@@ -4,7 +4,21 @@ const sameSite_state = isProduction ? ('none' as const) : ('lax' as const);
 
 // Atrás de proxy (Render) o IP real vem em X-Forwarded-For; sem isso o rate limit enxerga só o IP do proxy.
 // Em produção o padrão é confiar; TRUST_PROXY=true/false sobrescreve.
-const trust_proxy = Bun.env.TRUST_PROXY ? Bun.env.TRUST_PROXY === "true" : isProduction;
+// TRUST_PROXY também aceita um número: a quantidade de proxies na frente da API. Com `true` vale o primeiro IP do
+// cabeçalho, que o cliente pode forjar se o proxy apenas acrescentar o dele ao que recebeu.
+function lerTrustProxy(valor: string | undefined): boolean | number {
+    if (!valor) return isProduction;
+    return /^\d+$/.test(valor) ? Number(valor) : valor === "true";
+}
+const trust_proxy = lerTrustProxy(Bun.env.TRUST_PROXY);
+
+// Sites que podem usar a API com cookies. CORS_ORIGINS acrescenta outros, separados por vírgula.
+const ORIGENS_PERMITIDAS = [
+    "https://amotif-music.onrender.com",
+    "https://amotif.onrender.com",
+    ...(isProduction ? [] : ["http://localhost:5173"]),
+    ...(Bun.env.CORS_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/$/, "")).filter(Boolean)
+];
 
 const JWT_SECRET = Bun.env.JWT_PASSWORD || '';
 
@@ -21,4 +35,4 @@ const SMTP_USER = Bun.env.SMTP_USER || '';
 const SMTP_PASS = Bun.env.SMTP_PASS || '';
 const SMTP_FROM = Bun.env.SMTP_FROM || '';
 
-export { isProduction, trust_proxy, COOKIE_SECRET, JWT_SECRET, secure_state, sameSite_state, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM };
+export { ORIGENS_PERMITIDAS, isProduction, trust_proxy, COOKIE_SECRET, JWT_SECRET, secure_state, sameSite_state, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM };

@@ -3,68 +3,25 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import fastifyJwt from "@fastify/jwt";
 import type { FastifyInstance } from "fastify";
-import fp from "fastify-plugin";
-import { PrismaClient } from "@prisma/client";
 import { Toggle_favorite } from "../src/routers/projetos/togle_favorites.js";
 import { Favorites_plugin } from "../src/routers/projetos/list_favorites.js";
 import { globalErrorHandler } from "../src/lib/global_Error.js";
-import { notiTypeMock } from "./helpers/noti_type.js";
+import { bancoPlugin, criarProjeto, criarUsuario, limparBanco } from "./helpers/banco.js";
 
 const VALID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const OTHER_UUID = "223e4567-e89b-12d3-a456-426614174001";
 
-let favorited = false;
-
-const mockPrisma = {
-  favorite: {
-    findUnique: async (args: any) => {
-      if (args.where?.userId_projetoId) {
-        if (favorited) return { id: VALID_UUID, userId: VALID_UUID, projetoId: VALID_UUID };
-        return null;
-      }
-      return null;
-    },
-    create: async (args: any) => {
-      favorited = true;
-      return { id: VALID_UUID, ...args.data };
-    },
-    delete: async () => {
-      favorited = false;
-      return {};
-    },
-    findMany: async () => [],
-  },
-  projeto: {
-    findUnique: async (args: any) => {
-      if (args.where?.id === VALID_UUID) {
-        return {
-          id: VALID_UUID,
-          titulo: "Projeto Teste",
-          genero: "ROCK",
-          bpm: 120,
-          escala: "C",
-          descricao: "Teste",
-          audio_guia: "https://example.com/audio.mp3",
-          createdAt: new Date(),
-          autor: { nome_completo: "Test User", avatar_url: null },
-          _count: { camadas: 3, colaboradores: 1 },
-        };
-      }
-      return null;
-    },
-  },
-};
-
-const prismaPlugin = fp(async (fastify: FastifyInstance) => {
-  fastify.decorate("prisma", mockPrisma as unknown as PrismaClient);
-  fastify.decorate("notiType", notiTypeMock);
+beforeAll(async () => {
+  await limparBanco();
+  await criarUsuario({ id: VALID_UUID, email: "test@example.com" });
+  await criarProjeto(VALID_UUID, { id: VALID_UUID });
 });
 
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   app.register(cors, { origin: true });
   app.register(fastifyJwt, { secret: "test-secret-key-for-jwt-signing", sign: { expiresIn: "2d" } });
-  app.register(prismaPlugin);
+  app.register(bancoPlugin);
   app.setErrorHandler(globalErrorHandler);
 
   app.register(Toggle_favorite, { prefix: "/api" });
@@ -79,7 +36,6 @@ describe("Favorites - POST /api/projetos/favoritos/:projetoId", () => {
   let token: string;
 
   beforeAll(async () => {
-    favorited = false;
     app = await buildApp();
     token = app.jwt.sign({ id: VALID_UUID, nome: "Test User", email: "test@example.com" });
   });

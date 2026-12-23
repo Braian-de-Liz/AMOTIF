@@ -1,6 +1,10 @@
 import { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox';
 import { autenticarJWT } from "../../hooks/JWT_verific.js";
 import { search_project_schema } from "../../schemas/search/search_project.schema.js";
+import { and, between, desc, eq, isNull, or } from "drizzle-orm";
+import { contem, igualSemCaixa, totalCamadas, totalColaboradores } from "../../db/consultas.js";
+import { projeto, user } from "../../db/schema.js";
+import { marcacoesDoUsuario } from "../../services/marcacoes.js";
 
 const search_project: FastifyPluginAsyncTypebox = async (Fastify) => {
     Fastify.addHook("onRequest", autenticarJWT);
@@ -9,82 +13,35 @@ const search_project: FastifyPluginAsyncTypebox = async (Fastify) => {
         const userId = request.user.id;
         const { query, escala, bpm_min, bpm_max, genero } = request.query;
 
-        const projetosRaw = await Fastify.prisma.projeto.findMany({
-            where: {
-                AND: [
-                    { deletedAt: null },
+        const projetosRaw = await Fastify.db.select({
+            id: projeto.id,
+            titulo: projeto.titulo,
+            bpm: projeto.bpm,
+            genero: projeto.genero,
+            escala: projeto.escala,
+            descricao: projeto.descricao,
+            createdAt: projeto.createdAt,
+            autor: { nome_completo: user.nome_completo, avatar_url: user.avatar_url },
+            _count: { camadas: totalCamadas, colaboradores: totalColaboradores }
+        })
+            .from(projeto)
+            .innerJoin(user, eq(user.id, projeto.userId))
+            .where(and(
+                isNull(projeto.deletedAt),
+                query ? or(contem(projeto.titulo, query), contem(projeto.descricao, query)) : undefined,
+                genero && eq(projeto.genero, genero),
+                escala ? igualSemCaixa(projeto.escala, escala) : undefined,
+                between(projeto.bpm, Math.floor(bpm_min || 0), Math.ceil(bpm_max || 999))
+            ))
+            .orderBy(desc(projeto.createdAt))
+            .limit(30);
 
-                    query ? {
-                        OR: [
-                            { titulo: { contains: query, mode: 'insensitive' } },
-                            { descricao: { contains: query, mode: 'insensitive' } }
-                        ]
-                    } : {},
+        const marcacoes = await marcacoesDoUsuario(Fastify.db, userId, projetosRaw.map((p) => p.id));
 
-                    genero ? { genero: genero } : {},
-
-                    escala ? { escala: { equals: escala, mode: 'insensitive' } } : {},
-
-                    {
-                        bpm: {
-                            gte: bpm_min || 0,
-                            lte: bpm_max || 999
-                        }
-                    }
-                ]
-            },
-            select: {
-                id: true,
-                titulo: true,
-                bpm: true,
-                genero: true,
-                escala: true,
-                descricao: true,
-                createdAt: true,
-                autor: {
-                    select: {
-                        nome_completo: true,
-                        avatar_url: true
-                    }
-                },
-                _count: {
-                    select: {
-                        camadas: true,
-                        colaboradores: true
-                    }
-                }
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 30
-        });
-
-        const projetoIds = projetosRaw.map((projeto) => projeto.id);
-        const [userLikes, userFavorites] = await Promise.all([
-            Fastify.prisma.like.findMany({
-                where: { userId, projetoId: { in: projetoIds } },
-                select: { projetoId: true }
-            }),
-            Fastify.prisma.favorite.findMany({
-                where: { userId, projetoId: { in: projetoIds } },
-                select: { projetoId: true }
-            })
-        ]);
-
-        const likedSet = new Set(userLikes.map((like) => like.projetoId));
-        const favoritedSet = new Set(userFavorites.map((favorite) => favorite.projetoId));
-
-        const projetos = projetosRaw.map(({ id, titulo, bpm, genero, escala, descricao, createdAt, autor, _count }) => ({
-            id,
-            titulo,
-            bpm,
-            genero,
-            escala,
-            descricao,
-            createdAt: createdAt.toISOString(),
-            autor,
-            _count,
-            userHasLiked: likedSet.has(id),
-            userHasFavorited: favoritedSet.has(id),
+        const projetos = projetosRaw.map((p) => ({
+            ...p,
+            createdAt: p.createdAt.toISOString(),
+            ...marcacoes(p.id)
         }));
 
         return reply.status(200).send({
