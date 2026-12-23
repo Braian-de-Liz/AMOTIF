@@ -94,6 +94,12 @@ function corpoStream(tamanho: number): Readable {
 describe("POST /api/upload - limite de tamanho", () => {
     let app: FastifyInstance;
     let token: string;
+    // Os arquivos de teste dividem o mesmo processo: sem restaurar, os que rodam depois usariam este Storage falso.
+    const envOriginal = {
+        SUPABASE_URL: Bun.env.SUPABASE_URL,
+        SUPABASE_KEY: Bun.env.SUPABASE_KEY,
+        SUPABASE_BUCKET: Bun.env.SUPABASE_BUCKET,
+    };
 
     beforeAll(async () => {
         Bun.env.SUPABASE_URL = "https://mock.supabase.co";
@@ -107,6 +113,10 @@ describe("POST /api/upload - limite de tamanho", () => {
 
     afterAll(async () => {
         globalThis.fetch = originalFetch;
+        for (const [nome, valor] of Object.entries(envOriginal)) {
+            if (valor === undefined) delete Bun.env[nome];
+            else Bun.env[nome] = valor;
+        }
         await app.close();
     });
 
