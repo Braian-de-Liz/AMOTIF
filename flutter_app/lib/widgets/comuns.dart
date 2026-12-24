@@ -423,6 +423,7 @@ class Campo extends StatelessWidget {
               keyboardType: teclado ?? (linhas > 1 ? TextInputType.multiline : null),
               inputFormatters: formatadores,
               autofillHints: preenchimento,
+              textInputAction: aoEnviar == null && linhas == 1 ? TextInputAction.next : null,
               onChanged: aoMudar,
               onSubmitted: aoEnviar == null ? null : (_) => aoEnviar!(),
               style: const TextStyle(fontSize: 14),
@@ -479,14 +480,18 @@ class _CampoSenhaState extends State<CampoSenha> {
               autofocus: widget.autofoco,
               autofillHints: [widget.nova ? AutofillHints.newPassword : AutofillHints.password],
               onChanged: widget.aoMudar,
+              textInputAction: widget.aoEnviar == null ? TextInputAction.next : null,
               onSubmitted: widget.aoEnviar == null ? null : (_) => widget.aoEnviar!(),
               style: const TextStyle(fontSize: 14),
               decoration: InputDecoration(
                 hintText: widget.dica,
-                suffixIcon: IconButton(
-                  tooltip: _visivel ? 'Ocultar senha' : 'Mostrar senha',
-                  icon: Icon(_visivel ? LucideIcons.eyeOff : LucideIcons.eye, size: 18, color: Cores.texto2),
-                  onPressed: () => setState(() => _visivel = !_visivel),
+                // Fora da ordem do foco: "próximo" no teclado segue para o campo seguinte.
+                suffixIcon: ExcludeFocus(
+                  child: IconButton(
+                    tooltip: _visivel ? 'Ocultar senha' : 'Mostrar senha',
+                    icon: Icon(_visivel ? LucideIcons.eyeOff : LucideIcons.eye, size: 18, color: Cores.texto2),
+                    onPressed: () => setState(() => _visivel = !_visivel),
+                  ),
                 ),
               ),
             ),

@@ -1,5 +1,5 @@
 name: amotif
-description: "AMOTIF em Flutter: estúdio musical colaborativo (feed, estúdio multipista, gravação e edição)."
+description: "AMOTIF para Android: estúdio musical colaborativo (feed, estúdio multipista, gravação e edição)."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -27,9 +27,7 @@ dependencies:
   share_plus: ^13.3.1
   app_links: ^7.2.2
   http_parser: ^4.1.3
-  flutter_web_plugins:
-    sdk: flutter
-
+  wakelock_plus: ^1.8.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:record/record.dart' show InputDevice;
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../audio/arquivos.dart';
 import '../audio/gravador.dart';
@@ -18,6 +19,7 @@ import '../core/api.dart';
 import '../core/tema.dart';
 import '../widgets/comuns.dart';
 import '../widgets/deslizante.dart';
+import '../widgets/dialogos.dart';
 
 /// Gravação pelo microfone, com medidor de nível, contagem, metrônomo e a guia nos fones.
 class PainelGravador extends StatefulWidget {
@@ -32,11 +34,14 @@ class PainelGravador extends StatefulWidget {
   final String? guiaTitulo;
   final double? maxSegundos;
 
+  /// Há uma contagem ou gravação em curso.
+  static var emUso = false;
+
   @override
   State<PainelGravador> createState() => _PainelGravadorState();
 }
 
-class _PainelGravadorState extends State<PainelGravador> {
+class _PainelGravadorState extends State<PainelGravador> with WidgetsBindingObserver {
   final _saida = SaidaSoloud.instancia;
   final _gravador = Gravador();
   final _metronomo = Metronomo();
@@ -71,6 +76,7 @@ class _PainelGravadorState extends State<PainelGravador> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _gravador
       ..addListener(_atualizar)
       ..nivel.addListener(_vigiarNivel);
@@ -84,6 +90,8 @@ class _PainelGravadorState extends State<PainelGravador> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _marcarUso(false);
     _pedido++;
     _relogio?.cancel();
     _fimEstouro?.cancel();
@@ -98,6 +106,27 @@ class _PainelGravadorState extends State<PainelGravador> {
   }
 
   void _atualizar() => mounted ? setState(() {}) : null;
+
+  /// Enquanto grava, a tela não apaga: com ela apagada, o Android silencia o microfone.
+  void _marcarUso(bool sim) {
+    if (PainelGravador.emUso == sim) return;
+    PainelGravador.emUso = sim;
+    WakelockPlus.toggle(enable: sim).catchError((Object e) => debugPrint('Tela ligada: $e'));
+  }
+
+  /// Fora do app o Android corta o microfone; pausar evita um trecho mudo no take.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState estado) {
+    if (estado != AppLifecycleState.paused) return;
+    if (_batida != null) {
+      _finalizar();
+    } else if (_gravador.status == StatusGravador.gravando) {
+      _pausar();
+      avisar.info('A gravação foi pausada porque o app saiu da tela.');
+    } else if (_gravador.status == StatusGravador.ouvindo) {
+      _gravador.parar();
+    }
+  }
 
   void _vigiarNivel() {
     if (_gravador.nivel.value >= 0.94) {
@@ -226,6 +255,21 @@ class _PainelGravadorState extends State<PainelGravador> {
 
   @override
   Widget build(BuildContext context) {
+    _marcarUso(_ocupado);
+    return PopScope(
+      canPop: !_ocupado,
+      onPopInvokedWithResult: (saiu, _) {
+        if (_batida != null) {
+          _finalizar();
+        } else if (_gravando) {
+          avisar.info('Finalize a gravação antes de voltar.');
+        }
+      },
+      child: _conteudo(),
+    );
+  }
+
+  Widget _conteudo() {
     if (_negado) {
       return Cartao(
         padding: const EdgeInsets.all(32),

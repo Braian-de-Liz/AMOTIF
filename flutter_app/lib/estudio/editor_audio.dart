@@ -161,8 +161,6 @@ class _EditorAudioState extends State<EditorAudio> with SingleTickerProviderStat
       _erro = null;
     });
     try {
-      // No navegador a conta roda na própria tela: deixa o aviso aparecer antes.
-      if (kIsWeb) await Future<void>.delayed(const Duration(milliseconds: 40));
       return await compute(_renderizar, (
         origem: widget.pcm,
         ajustes: AjustesEdicao(
@@ -250,8 +248,7 @@ class _EditorAudioState extends State<EditorAudio> with SingleTickerProviderStat
         const SizedBox(height: 10),
         _onda(),
         const SizedBox(height: 6),
-        const Text('Arraste as bordas para ajustar a seleção. Atalhos: Espaço, [ e ] marcam as pontas, L repete, setas andam 1 s.',
-            style: Textos.pequeno),
+        const Text('Arraste as bordas para ajustar a seleção.', style: Textos.pequeno),
         const SizedBox(height: 16),
         _corte(),
         const SizedBox(height: 14),

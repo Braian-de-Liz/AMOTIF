@@ -1,34 +1,44 @@
-# AMOTIF em Flutter
+# AMOTIF para Android
 
-Versão Flutter do frontend, para Android, iOS, web, Linux, macOS e Windows. Usa a mesma API do
-`backend/` e convive com o `frontend/` em React, que continua igual.
+App Android do AMOTIF, em Flutter. Usa a mesma API do `backend/` e convive com o `frontend/` em
+React, que continua igual. Funciona a partir do Android 7.
 
 ## Rodar
 
-Precisa do Flutter 3.50 ou mais novo e do backend em `http://localhost:3333`.
+Precisa do Flutter 3.50 ou mais novo, do SDK do Android e do backend na porta 3333.
 
 ```bash
 cd flutter_app
 flutter pub get
-
-flutter run -d chrome --web-port 5173   # web: a API só aceita esta origem em desenvolvimento
-flutter run -d linux                    # ou macos, windows
-flutter run                             # celular ou emulador conectado
+flutter run
 ```
 
-O emulador Android já aponta para a máquina de desenvolvimento (`10.0.2.2`). Para outro endereço,
-como em um celular de verdade:
+No emulador, o app já encontra o backend da sua máquina (`10.0.2.2`). Em um celular de verdade,
+na mesma rede, informe o IP dela:
 
 ```bash
 flutter run --dart-define=API_URL=http://192.168.0.10:3333/api
-flutter build apk --dart-define=API_URL=https://sua-api/api --dart-define=WEB_URL=https://seu-site
 ```
 
-`WEB_URL` é o site usado nos links de convite. Em release, Android e iOS exigem API com HTTPS.
-Na web publicada, a origem do site precisa estar em `CORS_ORIGINS` no backend.
+## Gerar o APK
 
-No Linux, o app usa `parecord` e `pactl` (PulseAudio) para gravar e `ffmpeg` para abrir
-áudios que não sejam WAV de 44,1 kHz.
+```bash
+flutter build apk --split-per-abi \
+  --dart-define=API_URL=https://sua-api/api \
+  --dart-define=WEB_URL=https://seu-site
+```
+
+Em release a API precisa ser HTTPS. `WEB_URL` é o site usado nos links de convite.
+
+Sem mais nada, o APK sai assinado com a chave de debug: instala, mas a Play Store não aceita. Para
+publicar, crie `android/key.properties` (já ignorado pelo Git):
+
+```properties
+storeFile=/caminho/para/chave.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
 
 ## Testes
 
@@ -47,9 +57,9 @@ flutter test    # a primeira vez demora: compila o motor de áudio
 | `lib/paginas` | Login, cadastro, feed, perfis, convites, favoritos |
 | `lib/widgets` | Componentes compartilhados |
 
-## Diferenças em relação ao site em React
+## Diferenças em relação ao site
 
-- O mix sai em WAV em todas as plataformas e em M4A no lugar do MP3, onde o sistema tem codificador
-  (na web, só WAV).
+- O mix sai em M4A ou WAV, no lugar do MP3.
 - As gravações são enviadas em WAV, ou em M4A quando passariam de 40 MB.
-- Links `amotif://convite/TOKEN` abrem o app instalado; links `https` continuam abrindo o site.
+- Ao gravar, a tela não apaga; se o app sair da tela, a gravação é pausada.
+- Links `amotif://convite/TOKEN` abrem o app; links `https` continuam abrindo o site.

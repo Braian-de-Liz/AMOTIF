@@ -1,6 +1,8 @@
 import 'package:amotif/core/tema.dart';
 import 'package:amotif/estudio/fluxo.dart';
+import 'package:amotif/widgets/comuns.dart';
 import 'package:amotif/widgets/deslizante.dart';
+import 'package:amotif/widgets/navegacao.dart';
 import 'package:amotif/widgets/onda_audio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
@@ -54,5 +56,54 @@ void main() {
     await t.tap(find.text('Editar'));
     await t.tap(find.text('Gravar'));
     expect(idas, [0]);
+  });
+
+  test('voltar do Android segue a hierarquia das telas', () {
+    expect(destinoVoltar('/home', '/home'), isNull); // sai do app
+    expect(destinoVoltar('/favoritos', '/favoritos'), '/home');
+    expect(destinoVoltar('/studio/1/gravar', '/usuario'), '/studio/1');
+    expect(destinoVoltar('/studio/1', '/usuario'), '/usuario');
+    expect(destinoVoltar('/usuario/2', '/home'), '/home');
+  });
+
+  testWidgets('voltar no fluxo recua a etapa e só descarta o take com confirmação', (t) async {
+    var etapa = 1, descartou = 0;
+    await t.pumpWidget(_app(StatefulBuilder(
+        builder: (_, set) => VoltarNoFluxo(
+            etapa: etapa,
+            temTake: true,
+            aoRecuar: () => set(() => etapa--),
+            aoDescartar: () => descartou++,
+            child: const SizedBox()))));
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(etapa, 0);
+
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cancelar'));
+    await t.pumpAndSettle();
+    expect(descartou, 0);
+
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Descartar'));
+    await t.pumpAndSettle();
+    expect(descartou, 1);
+  });
+
+  testWidgets('"próximo" no teclado leva de um campo ao seguinte', (t) async {
+    final a = TextEditingController(), b = TextEditingController();
+    await t.pumpWidget(_app(Column(children: [
+      Campo(rotulo: 'E-mail', controle: a),
+      CampoSenha(rotulo: 'Senha', controle: b),
+      Campo(rotulo: 'Outro', controle: TextEditingController()),
+    ])));
+    await t.tap(find.byType(TextField).at(0));
+    for (final i in [1, 2]) {
+      await t.testTextInput.receiveAction(TextInputAction.next);
+      await t.pump();
+      expect(t.widget<EditableText>(find.byType(EditableText).at(i)).focusNode.hasFocus, isTrue, reason: 'campo $i');
+    }
   });
 }

@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -17,8 +16,6 @@ import 'widgets/dialogos.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Endereços sem "#", iguais aos do site.
-  usePathUrlStrategy();
   final api = Api();
   await api.iniciar();
   final sessao = Sessao(api);
@@ -44,8 +41,8 @@ class _AmotifAppState extends State<AmotifApp> {
   @override
   void initState() {
     super.initState();
-    // Links de convite abertos no celular ou no computador levam direto à tela certa.
-    if (!kIsWeb) _links = AppLinks().uriLinkStream.listen(_abrirLink, onError: (_) {});
+    // Links de convite levam direto à tela certa.
+    _links = AppLinks().uriLinkStream.listen(_abrirLink, onError: (_) {});
   }
 
   void _abrirLink(Uri uri) {
@@ -77,10 +74,18 @@ class _AmotifAppState extends State<AmotifApp> {
           supportedLocales: const [Locale('pt', 'BR')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           routerConfig: _rotas,
-          builder: (context, child) => CamadaDeAvisos(
-            child: context.select((Sessao s) => s.carregando)
-                ? const Scaffold(body: Center(child: Carregando()))
-                : child!,
+          builder: (context, child) => AnnotatedRegion(
+            // As barras do sistema são transparentes sobre um app claro: ícones escuros.
+            value: SystemUiOverlayStyle.dark.copyWith(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor: Colors.transparent,
+                systemNavigationBarIconBrightness: Brightness.dark,
+                systemNavigationBarContrastEnforced: false),
+            child: CamadaDeAvisos(
+              child: context.select((Sessao s) => s.carregando)
+                  ? const Scaffold(body: Center(child: Carregando()))
+                  : child!,
+            ),
           ),
         ),
       );

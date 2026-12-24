@@ -1,11 +1,9 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../audio/arquivos.dart';
 import '../audio/exportacao.dart';
 import '../audio/motor.dart';
 import '../audio/saida_soloud.dart';
@@ -104,19 +102,24 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
     },
     editar: (c) => _editarAudio(c),
     excluir: (c) async {
-      final ok = await confirmarExclusao(context,
-          titulo: 'Excluir Camada',
-          mensagem: 'Tem certeza que deseja excluir a camada "${c.nome}"? Esta ação não pode ser desfeita.',
-          rotulo: 'Excluir Camada',
-          acao: (_) => _api.delete('/layer/${c.id}'));
+      final ok = await confirmarExclusao(
+        context,
+        titulo: 'Excluir Camada',
+        mensagem: 'Tem certeza que deseja excluir a camada "${c.nome}"? Esta ação não pode ser desfeita.',
+        rotulo: 'Excluir Camada',
+        acao: (_) => _api.delete('/layer/${c.id}'),
+      );
       if (ok) await _buscar();
     },
   );
 
   Future<void> _editarAudio(Camada? c) async {
     _motor.pausar();
-    final salvou = await abrirJanela<bool>(context, (_) => JanelaEditarAudio(projeto: _projeto!, camada: c),
-        fecharFora: false);
+    final salvou = await abrirJanela<bool>(
+      context,
+      (_) => JanelaEditarAudio(projeto: _projeto!, camada: c),
+      fecharFora: false,
+    );
     if (salvou ?? false) await _buscar();
   }
 
@@ -127,8 +130,11 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
       (_) => JanelaNovaCamada(
         aoGravar: () => context.go('/studio/${widget.id}/gravar'),
         aoEnviarArquivo: () async {
-          final enviou =
-              await abrirJanela<bool>(context, (_) => JanelaEnviarCamada(projetoId: widget.id), fecharFora: false);
+          final enviou = await abrirJanela<bool>(
+            context,
+            (_) => JanelaEnviarCamada(projetoId: widget.id),
+            fecharFora: false,
+          );
           if (enviou ?? false) {
             avisar.sucesso('Camada enviada!');
             await _buscar();
@@ -148,11 +154,12 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
       final bytes = await exportarMix(_api, p, formato);
       final wav = formato == FormatoMix.wav;
       final destino = await FilePicker.saveFile(
-          fileName: '${nomeDeArquivo(p.titulo, padrao: 'mix')}.${wav ? 'wav' : 'm4a'}',
-          bytes: bytes,
-          mimeType: wav ? 'audio/wav' : 'audio/mp4');
-      // No navegador o download não informa o destino; nas outras plataformas, null é desistência.
-      if (destino != null || kIsWeb) avisar.sucesso('Mix ${wav ? 'WAV' : 'M4A'} gerado com sucesso!');
+        fileName: '${nomeDeArquivo(p.titulo, padrao: 'mix')}.${wav ? 'wav' : 'm4a'}',
+        bytes: bytes,
+        mimeType: wav ? 'audio/wav' : 'audio/mp4',
+      );
+      // Null é desistência.
+      if (destino != null) avisar.sucesso('Mix ${wav ? 'WAV' : 'M4A'} gerado com sucesso!');
     } catch (e) {
       debugPrint('Exportação: $e');
       avisar.erro('Não foi possível gerar o mix: ${mensagemDeErro(e, padrao: 'tente novamente')}.');
@@ -163,13 +170,16 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
 
   Future<void> _excluirProjeto() async {
     _motor.pausar();
-    final ok = await confirmarExclusao(context,
-        titulo: 'Excluir Projeto',
-        mensagem: 'Tem certeza que deseja excluir este projeto? Todas as camadas e comentários serão perdidos. '
-            'Esta ação é irreversível.',
-        rotulo: 'Excluir Projeto',
-        pedirSenha: true,
-        acao: (senha) => _api.delete('/projetos/${widget.id}', {'senha': senha}));
+    final ok = await confirmarExclusao(
+      context,
+      titulo: 'Excluir Projeto',
+      mensagem:
+          'Tem certeza que deseja excluir este projeto? Todas as camadas e comentários serão perdidos. '
+          'Esta ação é irreversível.',
+      rotulo: 'Excluir Projeto',
+      pedirSenha: true,
+      acao: (senha) => _api.delete('/projetos/${widget.id}', {'senha': senha}),
+    );
     if (ok && mounted) context.go('/home');
   }
 
@@ -179,90 +189,129 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
     if (p == null) {
       return _erro == null
           ? const Carregando('Montando o setup do estúdio…')
-          : PaginaRolavel(children: [
-              Aviso(_erro!, acao: TextButton(onPressed: _buscar, child: const Text('Tentar de novo'))),
-            ]);
+          : PaginaRolavel(
+              children: [
+                Aviso(
+                  _erro!,
+                  acao: TextButton(onPressed: _buscar, child: const Text('Tentar de novo')),
+                ),
+              ],
+            );
     }
     final dono = p.meuPapel == 'DONO' || p.autor?.id == context.read<Sessao>().id;
     final papel = dono ? 'DONO' : p.meuPapel;
     return AtalhosTransporte(
       motor: _motor,
-      child: Column(children: [
-        Expanded(
-          child: PaginaRolavel(aoAtualizar: _buscar, children: [
-            _cabecalho(p, papel),
-            const SizedBox(height: 20),
-            _abas(p, papel),
-            const SizedBox(height: 18),
-            // As faixas ficam montadas nas outras abas: a música continua tocando.
-            Offstage(offstage: _aba != 0, child: TickerMode(enabled: _aba == 0, child: _faixas(p, papel))),
-            if (_aba == 1) PainelMural(projetoId: p.id, dono: dono),
-            if (_aba == 2) PainelSugestoes(projetoId: p.id, dono: dono),
-            if (_aba == 3) PainelColaboradores(projetoId: p.id, dono: dono),
-          ]),
-        ),
-        BarraTransporte(motor: _motor, posicao: _posicao),
-      ]),
+      child: Column(
+        children: [
+          Expanded(
+            child: PaginaRolavel(
+              aoAtualizar: _buscar,
+              children: [
+                _cabecalho(p, papel),
+                const SizedBox(height: 20),
+                _abas(p, papel),
+                const SizedBox(height: 18),
+                // As faixas ficam montadas nas outras abas: a música continua tocando.
+                Offstage(
+                  offstage: _aba != 0,
+                  child: TickerMode(enabled: _aba == 0, child: _faixas(p, papel)),
+                ),
+                if (_aba == 1) PainelMural(projetoId: p.id, dono: dono),
+                if (_aba == 2) PainelSugestoes(projetoId: p.id, dono: dono),
+                if (_aba == 3) PainelColaboradores(projetoId: p.id, dono: dono),
+              ],
+            ),
+          ),
+          BarraTransporte(motor: _motor, posicao: _posicao),
+        ],
+      ),
     );
   }
 
   Widget _cabecalho(Projeto p, String? papel) {
     final dono = papel == 'DONO';
     return Cartao(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 20,
-          runSpacing: 14,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('ESTÚDIO', style: Textos.mono(12, cor: Cores.musgo)),
-                Text(p.titulo, style: Textos.titulo(telaLarga(context) ? 32 : 26)),
-                if (p.descricao != null)
-                  Padding(padding: const EdgeInsets.only(top: 4), child: Text(p.descricao!, style: Textos.medio)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  Etiqueta('${p.bpm} BPM', mono: true),
-                  if (p.escala != null) Etiqueta(p.escala!, mono: true),
-                  if (p.genero != null) Etiqueta(rotuloGenero(p.genero)),
-                  Etiqueta.status(p.status),
-                  if (papel != null) Etiqueta.papel(papel, prefixo: 'Você: '),
-                ]),
-              ]),
-            ),
-            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (podeEnviarCamada(papel))
-                FilledButton.icon(
-                    onPressed: _novaCamada,
-                    icon: const Icon(LucideIcons.mic, size: 17),
-                    label: const Text('Gravar / Enviar Camada')),
-              OutlinedButton.icon(
-                  onPressed: _exportando ? null : () => _exportar(podeGerarM4a ? FormatoMix.m4a : FormatoMix.wav),
-                  icon: const Icon(LucideIcons.download, size: 17),
-                  label: Text(_exportando ? 'Gerando...' : 'Exportar ${podeGerarM4a ? 'M4A' : 'WAV'}')),
-              if (podeGerarM4a || dono)
-                MenuAcoes(dica: 'Mais ações do projeto', tamanho: 42, itens: [
-                  if (podeGerarM4a)
-                    itemMenu('Exportar WAV (sem perdas)', LucideIcons.download, () => _exportar(FormatoMix.wav),
-                        habilitado: !_exportando),
-                  if (dono) ...[
-                    itemMenu('Editar áudio guia', LucideIcons.pencil, () => _editarAudio(null)),
-                    itemMenu('Editar informações do projeto', LucideIcons.settings2, () async {
-                      final salvou = await abrirJanela<bool>(context, (_) => JanelaEditarProjeto(p));
-                      if (salvou ?? false) await _buscar();
-                    }),
-                    itemMenu('Excluir projeto', LucideIcons.trash2, _excluirProjeto, perigo: true),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 20,
+            runSpacing: 14,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('ESTÚDIO', style: Textos.mono(12, cor: Cores.musgo)),
+                    Text(p.titulo, style: Textos.titulo(telaLarga(context) ? 32 : 26)),
+                    if (p.descricao != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(p.descricao!, style: Textos.medio),
+                      ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        Etiqueta('${p.bpm} BPM', mono: true),
+                        if (p.escala != null) Etiqueta(p.escala!, mono: true),
+                        if (p.genero != null) Etiqueta(rotuloGenero(p.genero)),
+                        Etiqueta.status(p.status),
+                        if (papel != null) Etiqueta.papel(papel, prefixo: 'Você: '),
+                      ],
+                    ),
                   ],
-                ]),
-            ]),
-          ],
-        ),
-        const SizedBox(height: 14),
-        const OndaArte(barras: 90, altura: 28, cor: Cores.pastel),
-      ]),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (podeEnviarCamada(papel))
+                    FilledButton.icon(
+                      onPressed: _novaCamada,
+                      icon: const Icon(LucideIcons.mic, size: 17),
+                      label: const Text('Gravar / Enviar Camada'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _exportando ? null : () => _exportar(FormatoMix.m4a),
+                    icon: const Icon(LucideIcons.download, size: 17),
+                    label: Text(_exportando ? 'Gerando...' : 'Exportar M4A'),
+                  ),
+                  MenuAcoes(
+                    dica: 'Mais ações do projeto',
+                    tamanho: 42,
+                    itens: [
+                      itemMenu(
+                        'Exportar WAV (sem perdas)',
+                        LucideIcons.download,
+                        () => _exportar(FormatoMix.wav),
+                        habilitado: !_exportando,
+                      ),
+                      if (dono) ...[
+                        itemMenu('Editar áudio guia', LucideIcons.pencil, () => _editarAudio(null)),
+                        itemMenu('Editar informações do projeto', LucideIcons.settings2, () async {
+                          final salvou = await abrirJanela<bool>(context, (_) => JanelaEditarProjeto(p));
+                          if (salvou ?? false) await _buscar();
+                        }),
+                        itemMenu('Excluir projeto', LucideIcons.trash2, _excluirProjeto, perigo: true),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const OndaArte(barras: 90, altura: 28, cor: Cores.pastel),
+        ],
+      ),
     );
   }
 
@@ -277,99 +326,126 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
     ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        for (final (i, (nome, icone, total)) in abas.indexed)
-          Semantics(
-            selected: _aba == i,
-            button: true,
-            child: InkWell(
-              onTap: () => setState(() => _aba = i),
-              child: Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                    border: Border(
-                        bottom: BorderSide(width: 2, color: _aba == i ? Cores.musgo : Cores.borda))),
-                child: Row(children: [
-                  Icon(icone, size: 17, color: _aba == i ? Cores.musgo : Cores.texto2),
-                  const SizedBox(width: 7),
-                  Text(nome,
-                      style: TextStyle(
+      child: Row(
+        children: [
+          for (final (i, (nome, icone, total)) in abas.indexed)
+            Semantics(
+              selected: _aba == i,
+              button: true,
+              child: InkWell(
+                onTap: () => setState(() => _aba = i),
+                child: Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(width: 2, color: _aba == i ? Cores.musgo : Cores.borda)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icone, size: 17, color: _aba == i ? Cores.musgo : Cores.texto2),
+                      const SizedBox(width: 7),
+                      Text(
+                        nome,
+                        style: TextStyle(
                           fontSize: 13,
                           fontWeight: _aba == i ? FontWeight.w700 : FontWeight.w500,
-                          color: _aba == i ? Cores.musgo : Cores.texto2)),
-                  if (total > 0) ...[
-                    const SizedBox(width: 7),
-                    Etiqueta('$total',
-                        redonda: true,
-                        fundo: alerta ? Cores.avisoFundo : Cores.fundo2,
-                        cor: alerta ? Cores.avisoTexto : Cores.texto2),
-                  ],
-                ]),
+                          color: _aba == i ? Cores.musgo : Cores.texto2,
+                        ),
+                      ),
+                      if (total > 0) ...[
+                        const SizedBox(width: 7),
+                        Etiqueta(
+                          '$total',
+                          redonda: true,
+                          fundo: alerta ? Cores.avisoFundo : Cores.fundo2,
+                          cor: alerta ? Cores.avisoTexto : Cores.texto2,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-      ]),
+        ],
+      ),
     );
   }
 
   Widget _faixas(Projeto p, String? papel) {
     final aprovadas = p.camadas.where((c) => c.aprovada).length;
     final envia = podeEnviarCamada(papel);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (p.camadas.isEmpty)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: EstadoVazio(
-            titulo: 'Nenhuma camada somada ainda',
-            texto: 'O áudio guia já está pronto. ${envia ? 'Grave ouvindo a guia nos fones ou envie a primeira camada '
-                'para construir o arranjo.' : 'Quando alguém gravar, as camadas aparecem aqui.'}',
-            acoes: [
-              if (envia)
-                FilledButton.icon(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (p.camadas.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: EstadoVazio(
+              titulo: 'Nenhuma camada somada ainda',
+              texto:
+                  'O áudio guia já está pronto. ${envia ? 'Grave ouvindo a guia nos fones ou envie a primeira camada '
+                            'para construir o arranjo.' : 'Quando alguém gravar, as camadas aparecem aqui.'}',
+              acoes: [
+                if (envia)
+                  FilledButton.icon(
                     onPressed: _novaCamada,
                     icon: const Icon(LucideIcons.mic, size: 17),
-                    label: const Text('Gravar a primeira camada')),
-            ],
-          ),
-        )
-      else
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 8,
-            children: [
-              Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                const Icon(LucideIcons.headphones, size: 14, color: Cores.texto2),
-                const Text('Escutar:', style: Textos.pequeno),
-                Pilula('Todas (${p.camadas.length + 1})',
-                    ativa: !_soAprovadas, aoTocar: () => setState(() => _soAprovadas = false)),
-                Tooltip(
-                  message: 'Só a guia e as camadas aprovadas: o que será exportado',
-                  child: Pilula('Mix Aprovado (${aprovadas + 1})',
-                      ativa: _soAprovadas, aoTocar: () => setState(() => _soAprovadas = true)),
+                    label: const Text('Gravar a primeira camada'),
+                  ),
+              ],
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Icon(LucideIcons.headphones, size: 14, color: Cores.texto2),
+                    const Text('Escutar:', style: Textos.pequeno),
+                    Pilula(
+                      'Todas (${p.camadas.length + 1})',
+                      ativa: !_soAprovadas,
+                      aoTocar: () => setState(() => _soAprovadas = false),
+                    ),
+                    Tooltip(
+                      message: 'Só a guia e as camadas aprovadas: o que será exportado',
+                      child: Pilula(
+                        'Mix Aprovado (${aprovadas + 1})',
+                        ativa: _soAprovadas,
+                        aoTocar: () => setState(() => _soAprovadas = true),
+                      ),
+                    ),
+                  ],
                 ),
-              ]),
-              Pilula(_proporcional ? 'Proporcional ao tempo' : 'Largura cheia',
+                Pilula(
+                  _proporcional ? 'Proporcional ao tempo' : 'Largura cheia',
                   icone: _proporcional ? LucideIcons.alignLeft : LucideIcons.maximize2,
                   ativa: false,
-                  aoTocar: () => setState(() => _proporcional = !_proporcional)),
-            ],
+                  aoTocar: () => setState(() => _proporcional = !_proporcional),
+                ),
+              ],
+            ),
           ),
-        ),
-      FaixaEstudio(
+        FaixaEstudio(
           key: const ValueKey(idGuia),
           motor: _motor,
           posicao: _posicao,
           projeto: p,
           papel: papel,
           cor: Cores.faixas.first,
-          proporcional: _proporcional),
-      for (final (i, c) in p.camadas.indexed)
-        FaixaEstudio(
+          proporcional: _proporcional,
+        ),
+        for (final (i, c) in p.camadas.indexed)
+          FaixaEstudio(
             key: ValueKey(c.id),
             motor: _motor,
             posicao: _posicao,
@@ -379,7 +455,9 @@ class _PaginaEstudioState extends State<PaginaEstudio> with SingleTickerProvider
             acoes: _acoes,
             cor: Cores.faixas[(i + 1) % Cores.faixas.length],
             proporcional: _proporcional,
-            foraDoMix: _soAprovadas && !c.aprovada),
-    ]);
+            foraDoMix: _soAprovadas && !c.aprovada,
+          ),
+      ],
+    );
   }
 }

@@ -4,7 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http_parser/http_parser.dart';
 
-import 'api_plataforma_io.dart' if (dart.library.js_interop) 'api_plataforma_web.dart';
+import 'cookies.dart';
 import 'config.dart';
 
 typedef Json = Map<String, dynamic>;

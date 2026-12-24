@@ -58,17 +58,13 @@ Future<Pcm> baixarPcm(Api api, String url, {String? rotulo}) async {
   return decodificar(bytes, rotulo: rotulo);
 }
 
-/// O navegador não tem codificador AAC à disposição; nas demais plataformas, é o do sistema.
-const podeGerarM4a = !kIsWeb;
-
 Future<Uint8List> codificarM4a(Pcm pcm) => AudioDecoder.convertToBytes(codificarWav(pcm),
     formatHint: 'wav', format: AudioFormat.m4a, options: const M4aOptions(bitRate: 192000));
 
 /// Prepara um áudio editado ou gravado para o envio. WAV é a primeira escolha porque não desloca
-/// nem um quadro; só quando passa do limite da API é que vale comprimir (ou, no navegador, ir a mono).
+/// nem um quadro; só quando passa do limite da API é que vale comprimir.
 Future<ArquivoAudio> prepararEnvio(Pcm pcm, String nome) async {
   final wav = codificarWav(pcm);
   if (Api.erroDeTamanho(wav.length) == null) return ArquivoAudio(wav, '$nome.wav');
-  if (podeGerarM4a) return ArquivoAudio(await codificarM4a(pcm), '$nome.m4a');
-  return ArquivoAudio(codificarWav(pcm.paraMono()), '$nome.wav');
+  return ArquivoAudio(await codificarM4a(pcm), '$nome.m4a');
 }

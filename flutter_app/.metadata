@@ -18,21 +18,6 @@ migration:
     - platform: android
       create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
       base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-    - platform: ios
-      create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-      base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-    - platform: linux
-      create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-      base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-    - platform: macos
-      create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-      base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-    - platform: web
-      create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-      base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-    - platform: windows
-      create_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-      base_revision: fd84ba6db81a704a5cc59ea539c3ecc244c930b3
 
   # User provided section
 
@@ -42,4 +27,3 @@ migration:
   # Files that are not part of the templates will be ignored by default.
   unmanaged_files:
     - 'lib/main.dart'
-    - 'ios/Runner.xcodeproj/project.pbxproj'

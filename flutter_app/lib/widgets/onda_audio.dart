@@ -35,7 +35,8 @@ class OndaAudio extends StatelessWidget {
 
 class PintorOndaAudio extends CustomPainter {
   PintorOndaAudio({required this.picos, required this.cor, required this.corTocada, this.progresso})
-      : _maior = picos.fold(0.0, math.max),
+      // O piso evita que o ruído de um trecho mudo apareça como uma onda cheia.
+      : _maior = picos.fold(0.02, math.max),
         super(repaint: progresso);
 
   final Float32List picos;
@@ -63,7 +64,7 @@ class PintorOndaAudio extends CustomPainter {
       for (var k = a; k < b && k < picos.length; k++) {
         p = math.max(p, picos[k]);
       }
-      final h = math.max(2.0, _maior > 0 ? p / _maior * size.height : 0.0);
+      final h = math.max(2.0, p / _maior * size.height);
       final x = i * _passo;
       canvas.drawRRect(
           RRect.fromRectAndRadius(Rect.fromLTWH(x, (size.height - h) / 2, 2, h), const Radius.circular(1)),

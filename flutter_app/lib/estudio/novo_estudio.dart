@@ -85,7 +85,6 @@ class _PaginaNovoEstudioState extends State<PaginaNovoEstudio> {
       _etapa = 2;
       _detectando = true;
     });
-    if (kIsWeb) await Future<void>.delayed(const Duration(milliseconds: 60));
     int? bpm;
     try {
       bpm = await compute(_detectar, take.pcm);
@@ -115,8 +114,11 @@ class _PaginaNovoEstudioState extends State<PaginaNovoEstudio> {
     final take = _final!;
     String? talvez(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
     try {
-      final (url, arquivo) =
-          await take.enviar(api, 'guia', progresso: (v) => mounted ? setState(() => _enviando = v) : null);
+      final (url, arquivo) = await take.enviar(
+        api,
+        'guia',
+        progresso: (v) => mounted ? setState(() => _enviando = v) : null,
+      );
       final extensao = arquivo.nome.split('.').last;
       final r = await api.post('/projetos', {
         'titulo': _titulo.text.trim(),
@@ -145,81 +147,120 @@ class _PaginaNovoEstudioState extends State<PaginaNovoEstudio> {
   }
 
   @override
-  Widget build(BuildContext context) => PaginaRolavel(larguraMax: 960, children: [
-        const TituloPagina('Criar Projeto',
-            subtitulo: 'Grave sua ideia agora ou envie uma guia pronta para colaborar'),
+  Widget build(BuildContext context) => VoltarNoFluxo(
+    etapa: _etapa,
+    temTake: _origem != null,
+    enviando: _enviando != null,
+    aoRecuar: () => setState(() => _etapa--),
+    aoDescartar: () => context.go('/home'),
+    child: PaginaRolavel(
+      larguraMax: 960,
+      children: [
+        const TituloPagina('Criar Projeto', subtitulo: 'Grave sua ideia agora ou envie uma guia pronta para colaborar'),
         Etapas(
-            nomes: const ['Áudio Guia', 'Editar', 'Publicar'],
-            atual: _etapa,
-            aoVoltar: (i) => _enviando == null ? setState(() => _etapa = i) : null),
+          nomes: const ['Áudio Guia', 'Editar', 'Publicar'],
+          atual: _etapa,
+          aoVoltar: (i) => _enviando == null ? setState(() => _etapa = i) : null,
+        ),
         ...switch (_etapa) {
           0 => _audio(),
           1 => [
-              EditorAudio(
-                  key: ValueKey(_origem),
-                  pcm: _origem!.pcm,
-                  aoVoltar: () => setState(() => _etapa = 0),
-                  aoConfirmar: (pcm) => _irPublicar(Take(pcm))),
-            ],
+            EditorAudio(
+              key: ValueKey(_origem),
+              pcm: _origem!.pcm,
+              aoVoltar: () => setState(() => _etapa = 0),
+              aoConfirmar: (pcm) => _irPublicar(Take(pcm)),
+            ),
+          ],
           _ => _formulario(),
         },
-      ]);
+      ],
+    ),
+  );
 
   List<Widget> _audio() => [
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          Pilula('Gravar pelo microfone',
-              icone: LucideIcons.mic, ativa: !_porArquivo, aoTocar: () => setState(() => _porArquivo = false)),
-          Pilula('Enviar arquivo de áudio',
-              icone: LucideIcons.upload, ativa: _porArquivo, aoTocar: () => setState(() => _porArquivo = true)),
-        ]),
-        const SizedBox(height: 14),
-        if (_origem case final o?) ...[
-          PreviaTake(
-            o,
-            key: ValueKey(o),
-            titulo: o.original?.nome ?? 'Take Gravado',
-            acao: TextButton(
-                onPressed: () => setState(() => _origem = null),
-                child: Text(o.original == null ? 'Gravar Novamente' : 'Trocar arquivo')),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        Pilula(
+          'Gravar pelo microfone',
+          icone: LucideIcons.mic,
+          ativa: !_porArquivo,
+          aoTocar: () => setState(() => _porArquivo = false),
+        ),
+        Pilula(
+          'Enviar arquivo de áudio',
+          icone: LucideIcons.upload,
+          ativa: _porArquivo,
+          aoTocar: () => setState(() => _porArquivo = true),
+        ),
+      ],
+    ),
+    const SizedBox(height: 14),
+    if (_origem case final o?) ...[
+      PreviaTake(
+        o,
+        key: ValueKey(o),
+        titulo: o.original?.nome ?? 'Take Gravado',
+        acao: TextButton(
+          onPressed: () => setState(() => _origem = null),
+          child: Text(o.original == null ? 'Gravar Novamente' : 'Trocar arquivo'),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 10,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(onPressed: () => _irPublicar(o), child: const Text('Pular edição')),
+          FilledButton.icon(
+            onPressed: () => setState(() => _etapa = 1),
+            icon: const Icon(LucideIcons.scissors, size: 16),
+            label: const Text('Cortar / Editar Áudio'),
           ),
-          const SizedBox(height: 16),
-          Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 8, children: [
-            OutlinedButton(onPressed: () => _irPublicar(o), child: const Text('Pular edição')),
-            FilledButton.icon(
-                onPressed: () => setState(() => _etapa = 1),
-                icon: const Icon(LucideIcons.scissors, size: 16),
-                label: const Text('Cortar / Editar Áudio')),
-          ]),
-        ] else if (_porArquivo)
-          AreaArquivo(lendo: _lendo, erro: _erroArquivo, aoTocar: _escolher, detalhe: 'Duração máxima de 5 minutos · detecção automática de BPM')
-        else
-          PainelGravador(
-            bpm: _bpm,
-            maxSegundos: _maximo,
-            aoMudarBpm: (v) => setState(() {
-              _bpm = v;
-              _campoBpm.text = '${limitarBpm(v)}';
-            }),
-            aoGravar: (pcm) => setState(() {
-              _origem = Take(pcm);
-              _final = null;
-            }),
-          ),
-      ];
+        ],
+      ),
+    ] else if (_porArquivo)
+      AreaArquivo(
+        lendo: _lendo,
+        erro: _erroArquivo,
+        aoTocar: _escolher,
+        detalhe: 'Duração máxima de 5 minutos · detecção automática de BPM',
+      )
+    else
+      PainelGravador(
+        bpm: _bpm,
+        maxSegundos: _maximo,
+        aoMudarBpm: (v) => setState(() {
+          _bpm = v;
+          _campoBpm.text = '${limitarBpm(v)}';
+        }),
+        aoGravar: (pcm) => setState(() {
+          _origem = Take(pcm);
+          _final = null;
+        }),
+      ),
+  ];
 
   List<Widget> _formulario() {
     final enviando = _enviando != null;
     final larga = telaLarga(context);
-    final genero = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('Gênero Musical', style: Textos.rotulo),
-      const SizedBox(height: 6),
-      Escolha(
+    final genero = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Gênero Musical', style: Textos.rotulo),
+        const SizedBox(height: 6),
+        Escolha(
           nome: 'Gênero Musical',
           valor: _genero,
           opcoes: [for (final g in generos) (g.valor, g.rotulo)],
-          aoMudar: (v) => setState(() => _genero = v)),
-      const SizedBox(height: 16),
-    ]);
+          aoMudar: (v) => setState(() => _genero = v),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
     final bpm = Campo(
       rotulo: 'BPM',
       controle: _campoBpm,
@@ -232,37 +273,51 @@ class _PaginaNovoEstudioState extends State<PaginaNovoEstudio> {
       ao: _detectando
           ? const Text('Detectando...', style: Textos.pequeno)
           : _detectado
-              ? const Text('Auto-detectado', style: TextStyle(fontSize: 12, color: Cores.sucessoTexto))
-              : null,
+          ? const Text('Auto-detectado', style: TextStyle(fontSize: 12, color: Cores.sucessoTexto))
+          : null,
     );
     return [
-      PreviaTake(_final!,
-          key: ValueKey(_final), titulo: _final!.original?.nome ?? 'Áudio guia pronto para publicar'),
+      PreviaTake(_final!, key: ValueKey(_final), titulo: _final!.original?.nome ?? 'Áudio guia pronto para publicar'),
       const SizedBox(height: 16),
       Cartao(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_erro != null) Aviso(_erro!),
-          Campo(rotulo: 'Título do Projeto', controle: _titulo, dica: 'Ex: Melodia de Outono'),
-          if (larga)
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: genero),
-              const SizedBox(width: 16),
-              Expanded(child: bpm),
-            ])
-          else ...[genero, bpm],
-          Campo(
-              rotulo: 'Escala / Tonalidade (Opcional)', controle: _escala, dica: 'Ex: Am, C# Maior, Sol Menor'),
-          Campo(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_erro != null) Aviso(_erro!),
+            Campo(rotulo: 'Título do Projeto', controle: _titulo, dica: 'Ex: Melodia de Outono'),
+            if (larga)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: genero),
+                  const SizedBox(width: 16),
+                  Expanded(child: bpm),
+                ],
+              )
+            else ...[
+              genero,
+              bpm,
+            ],
+            Campo(rotulo: 'Escala / Tonalidade (Opcional)', controle: _escala, dica: 'Ex: Am, C# Maior, Sol Menor'),
+            Campo(
               rotulo: 'Descrição e instrumentos procurados',
               controle: _descricao,
               linhas: 3,
-              dica: 'Conte sobre a referência da música e quais instrumentos você gostaria que somassem...'),
-          if (enviando) ProgressoEnvio(_enviando!),
-          AcoesFluxo(
+              dica: 'Conte sobre a referência da música e quais instrumentos você gostaria que somassem...',
+            ),
+            if (enviando) ProgressoEnvio(_enviando!),
+            AcoesFluxo(
               voltar: enviando ? null : () => setState(() => _etapa = 1),
-              confirmar: BotaoAcao('Publicar Projeto',
-                  icone: LucideIcons.send, ocupado: enviando, textoOcupado: 'Publicando...', aoTocar: _publicar)),
-        ]),
+              confirmar: BotaoAcao(
+                'Publicar Projeto',
+                icone: LucideIcons.send,
+                ocupado: enviando,
+                textoOcupado: 'Publicando...',
+                aoTocar: _publicar,
+              ),
+            ),
+          ],
+        ),
       ),
     ];
   }
@@ -280,32 +335,37 @@ class AreaArquivo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Cores.branco,
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Cores.medio, width: 1.5)),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: lendo ? null : aoTocar,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-            child: Column(children: [
-              const Icon(LucideIcons.upload, size: 30, color: Cores.musgo),
-              const SizedBox(height: 10),
-              Text(
-                  lendo
-                      ? 'Lendo e validando áudio...'
-                      : nome ?? 'Toque para escolher um arquivo de áudio ($formatosAceitos)',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                  textAlign: TextAlign.center),
-              if (detalhe != null) ...[
-                const SizedBox(height: 4),
-                Text(detalhe!, style: Textos.pequeno, textAlign: TextAlign.center),
-              ],
-              if (erro != null) Aviso(erro!, margem: const EdgeInsets.only(top: 14)),
-            ]),
-          ),
+    color: Cores.branco,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: Cores.medio, width: 1.5),
+    ),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: lendo ? null : aoTocar,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+        child: Column(
+          children: [
+            const Icon(LucideIcons.upload, size: 30, color: Cores.musgo),
+            const SizedBox(height: 10),
+            Text(
+              lendo
+                  ? 'Lendo e validando áudio...'
+                  : nome ?? 'Toque para escolher um arquivo de áudio ($formatosAceitos)',
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              textAlign: TextAlign.center,
+            ),
+            if (detalhe != null) ...[
+              const SizedBox(height: 4),
+              Text(detalhe!, style: Textos.pequeno, textAlign: TextAlign.center),
+            ],
+            if (erro != null) Aviso(erro!, margem: const EdgeInsets.only(top: 14)),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class ProgressoEnvio extends StatelessWidget {
@@ -315,14 +375,15 @@ class ProgressoEnvio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: LinearProgressIndicator(
-            // Antes do primeiro byte e depois do último, o tempo é desconhecido.
-            value: valor > 0 && valor < 1 ? valor : null,
-            semanticsLabel: 'Enviando áudio',
-            backgroundColor: Cores.suave,
-            color: Cores.musgo),
-      );
+    padding: const EdgeInsets.only(bottom: 14),
+    child: LinearProgressIndicator(
+      // Antes do primeiro byte e depois do último, o tempo é desconhecido.
+      value: valor > 0 && valor < 1 ? valor : null,
+      semanticsLabel: 'Enviando áudio',
+      backgroundColor: Cores.suave,
+      color: Cores.musgo,
+    ),
+  );
 }
 
 class AcoesFluxo extends StatelessWidget {
@@ -332,8 +393,13 @@ class AcoesFluxo extends StatelessWidget {
   final Widget confirmar;
 
   @override
-  Widget build(BuildContext context) => Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 8, children: [
-        OutlinedButton(onPressed: voltar, child: const Text('Voltar para Edição')),
-        confirmar,
-      ]);
+  Widget build(BuildContext context) => Wrap(
+    alignment: WrapAlignment.end,
+    spacing: 10,
+    runSpacing: 8,
+    children: [
+      OutlinedButton(onPressed: voltar, child: const Text('Voltar para Edição')),
+      confirmar,
+    ],
+  );
 }

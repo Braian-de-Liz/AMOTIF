@@ -4,6 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- API local sem HTTPS, só no modo debug. -->
+    <!-- API local sem HTTPS, só nos modos debug e profile. -->
     <application android:usesCleartextTraffic="true"/>
 </manifest>

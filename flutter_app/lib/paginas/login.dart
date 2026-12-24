@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -153,7 +152,7 @@ class _PaginaLoginState extends State<PaginaLogin> {
 
   @override
   Widget build(BuildContext context) => MolduraAcesso(
-        titulo: kIsWeb ? 'Seu estúdio colaborativo no navegador' : 'Seu estúdio colaborativo',
+        titulo: 'Seu estúdio colaborativo',
         texto: 'Grave guias, convide instrumentistas, experimente takes alternativos e finalize músicas junto com '
             'artistas de todo o Brasil.',
         destaques: const [
@@ -182,6 +181,8 @@ class _PaginaLoginState extends State<PaginaLogin> {
                   controle: _senha,
                   aoEnviar: _entrar,
                   ao: InkWell(
+                    // "Próximo" no teclado vai do e-mail para a senha, sem parar aqui.
+                    canRequestFocus: false,
                     onTap: _esqueci,
                     child: const Text('Esqueci minha senha',
                         style: TextStyle(

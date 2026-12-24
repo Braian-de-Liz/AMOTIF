@@ -14,6 +14,7 @@ import '../widgets/cartao_projeto.dart';
 import '../widgets/comuns.dart';
 import '../widgets/dialogos.dart';
 import '../widgets/onda_audio.dart';
+import 'gravador_painel.dart';
 
 /// Um áudio pronto para editar ou enviar. `original` existe quando veio de um arquivo sem edição:
 /// nesse caso, o próprio arquivo é enviado, sem perder qualidade.
@@ -55,6 +56,43 @@ Future<Take?> escolherArquivo({double? maxSegundos, VoidCallback? aoEscolher}) a
   // A API confere o tipo pelo nome e pelo conteúdo; a extensão segue o conteúdo real.
   final base = arquivo.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
   return Take(pcm, original: ArquivoAudio(bytes, '$base.${formatoDe(bytes)}'));
+}
+
+/// Botão voltar do Android em gravar/editar/enviar: recua uma etapa e, na primeira,
+/// confirma antes de descartar o take.
+class VoltarNoFluxo extends StatelessWidget {
+  const VoltarNoFluxo(
+      {super.key,
+      required this.etapa,
+      required this.temTake,
+      required this.aoRecuar,
+      required this.aoDescartar,
+      required this.child,
+      this.enviando = false});
+
+  final int etapa;
+  final bool temTake;
+  final bool enviando;
+  final VoidCallback aoRecuar, aoDescartar;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: etapa == 0 && !temTake,
+        onPopInvokedWithResult: (saiu, _) async {
+          // Gravando, quem responde é o gravador.
+          if (saiu || PainelGravador.emUso || enviando) return;
+          if (etapa > 0) return aoRecuar();
+          if (!temTake) return;
+          final ok = await confirmar(context,
+              titulo: 'Descartar áudio',
+              mensagem: 'O áudio ainda não foi enviado. Deseja sair e descartá-lo?',
+              rotulo: 'Descartar',
+              perigo: true);
+          if (ok && context.mounted) aoDescartar();
+        },
+        child: child,
+      );
 }
 
 /// Etapas de gravar/editar/enviar; dá para voltar às já feitas.
