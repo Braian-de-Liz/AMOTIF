@@ -5,5 +5,5 @@ abstract final class Config {
   static const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:3333/api');
 
   /// Site usado nos links de convite, que precisam abrir também para quem não tem o app.
-  static const webUrl = String.fromEnvironment('WEB_URL', defaultValue: 'https://amotif.onrender.com');
+  static const webUrl = String.fromEnvironment('WEB_URL', defaultValue: 'https://amotif-music.onrender.com');
 }
